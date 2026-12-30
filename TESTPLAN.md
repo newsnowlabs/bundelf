@@ -1,0 +1,66 @@
+# BundELF Test Plan
+
+## Test matrix
+
+`tests/run-tests.sh` makes a bundle for each combination of these values:
+
+- Distributions: `alpine:latest`, `debian:stable-slim`
+- Architectures: `amd64`, `arm64`
+- `BUNDELF_MERGE_BINDIRS`: empty, `1`
+- `BUNDELF_LIBPATH_TYPE`: `relative`, `absolute`
+
+This gives 2 × 2 × 2 × 2 = 16 configurations. The runner tests each bundle in containers of both distributions, with the architecture that the bundle was made for. An architecture that is not the host's needs QEMU user-mode emulation.
+
+The options `--dist`, `--arch` and `--test` select part of the matrix.
+
+## Directory structure
+
+```
+tests/
+├── common/
+│   └── test-utils.sh                  # Common test functions
+├── integration/
+│   ├── 01-simple-busybox.sh           # One binary with few dependencies
+│   ├── 02-simple-bash.sh              # A shell
+│   ├── 03-simple-curl.sh              # A client with TLS libraries
+│   ├── 04-simple-wget.sh              # A second client with TLS libraries
+│   └── 05-simple-imagemagick.sh       # A binary with many libraries
+└── run-tests.sh                       # Main test runner
+```
+
+## What the script verifies
+
+`make-bundelf-bundle.sh --verify` checks a bundle, and `--bundle` runs the same checks after it makes one:
+
+- The interpreter of each binary is the bundled dynamic linker.
+- The RPATH of each file is correct for `BUNDELF_LIBPATH_TYPE`.
+- No symlink in the bundle is broken.
+- Each library dependency resolves to a file in the bundle.
+
+## What the tests check
+
+- The script makes the bundle, and its own verification passes.
+- Each binary is in the expected place: in `bin/` if `BUNDELF_MERGE_BINDIRS` is set, and otherwise at its original path.
+- Each binary runs, and its output is as expected, in containers of both distributions.
+- The bundle runs from a read-only mount.
+
+## What the tests do not cover
+
+- A library that is missing from a bundle, if Alpine installs the same library with `bash`. The runner installs `bash` in the image for the verify phase, because the tests are bash scripts. The checks of `make-bundelf-bundle.sh` find a missing library, because they accept only a library in the bundle.
+- Links: in relative mode, a link to a file in another directory is replaced with a copy.
+- A `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
+- File access at run time: no library is opened from outside the bundle, e.g. as shown by strace.
+- Paths that contain spaces or non-ASCII characters.
+- Node applications with native modules, and `BUNDELF_NODE_PATH`.
+- Unexpected warnings in the build log, and temporary files that are left behind.
+
+## Test results
+
+Each run writes its results to its own directory:
+
+```
+tests/test-results/
+└── <run>/
+    ├── logs/          # One log for each build, and for each distribution that a bundle is tested on
+    └── report.json    # The number of builds and tests that were attempted, and that passed
+```
