@@ -37,7 +37,7 @@ check_requirements() {
     docker volume rm "$test_volume" >/dev/null 2>&1
 }
 
-# Identify this run, so that concurrent runs do not collide. The label finds the volumes of a run.
+# Identify this run, so that concurrent runs do not collide. The label finds the containers and volumes of a run.
 RUN_ID="$(date +%Y%m%d%H%M%S)-$$"
 RUN_LABEL="bundelf-test-run=$RUN_ID"
 
@@ -92,10 +92,29 @@ CONTAINER_RUN_SUCCESSES=0
 # Independent test counter (number of high-level test configurations executed)
 TESTS_TOTAL=0
 
-excerpt_log() {
+# Print a log from a given line, as a collapsible group on GitHub Actions
+print_failure_log() {
     local log_file="$1"
+    local start="$2"
 
-    tail -n 10 "$log_file" | sed 's/^/ > /'
+    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::group::Log of the failure"
+    tail -n "+$start" "$log_file" | sed 's/^/ > /'
+    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::endgroup::"
+    return 0
+}
+
+# Add to a log the ELF headers of each binary that the log reports as failed.
+# This uses the build image, because the target images have no tools to read them.
+log_elf_headers() {
+    local log_file="$1" start="$2" build_image="$3" arch="$4" bundle_volume="$5"
+    local binary count=0
+
+    while IFS= read -r binary; do
+        count=$((count + 1))
+        echo "ELF headers of '$binary':"
+        docker run --rm --name "bundelf-elf-headers-$RUN_ID-$count" --label "$RUN_LABEL" --platform "linux/$arch" -v "$bundle_volume:/bundles:ro" "$build_image" \
+            readelf --wide --file-header --program-headers --dynamic "$binary" 2>&1 || true
+    done < <(tail -n "+$start" "$log_file" | sed -n 's/^FAILED-BINARY: //p' | sort -u) >>"$log_file"
 }
 
 # Function to handle the build phase
@@ -117,13 +136,16 @@ _run_build_phase() {
     cat > "$docker_dir/Dockerfile" << EOF
 FROM $build_dist
 RUN if command -v apk >/dev/null; then \
-        apk add --no-cache bash file patchelf hexdump coreutils findutils; \
+        apk add --no-cache bash file patchelf hexdump coreutils findutils binutils; \
     elif command -v apt-get >/dev/null; then \
         apt-get update && \
-        apt-get install -y file patchelf bsdextrautils; \
+        apt-get install -y file patchelf bsdextrautils binutils; \
     fi
 WORKDIR /tests
 EOF
+
+    # The first line in the log of the current step
+    local log_start=1
 
     # Build the bundle creation container image
     echo -n "Building container image for bundle creation ... "
@@ -131,7 +153,7 @@ EOF
     if ! docker build --platform "linux/$arch" -t "bundelf-build:$build_config" --progress=plain "$docker_dir" >>"$build_log" 2>&1; then
         echo -e "${RED}Failed to build container image${NC}"
         echo "See log file: $build_log"
-        excerpt_log "$build_log"
+        print_failure_log "$build_log" "$log_start"
         return 1
     else
         CONTAINER_BUILD_SUCCESSES=$((CONTAINER_BUILD_SUCCESSES + 1))
@@ -144,8 +166,10 @@ EOF
         echo -n "Creating bundle: $(basename "$test_script") ... "
 
         # Run test script in build mode
+        log_start=$(($(wc -l <"$build_log") + 1))
         CONTAINER_RUN_ATTEMPTS=$((CONTAINER_RUN_ATTEMPTS + 1))
-        if docker run --rm --platform "linux/$arch" \
+        if docker run --rm --init --name "bundelf-test-$RUN_ID-$CONTAINER_RUN_ATTEMPTS" --label "$RUN_LABEL" \
+            --platform "linux/$arch" \
             -v "$SCRIPT_DIR:/tests/:ro" \
             -v "$(dirname "$SCRIPT_DIR"):/bundelf:ro" \
             -v "$bundle_volume:/bundles" \
@@ -164,7 +188,8 @@ EOF
             echo -e "${RED}✗ Bundle creation failed${NC}"
             echo "Reproduce build container with: docker run --rm -it --platform linux/$arch -v $SCRIPT_DIR:/tests/:ro -v $(dirname "$SCRIPT_DIR"):/bundelf:ro -v $bundle_volume:/bundles -e TEST_PHASE=build -e BUNDELF_PATH=/bundelf -e BUNDELF_MERGE_BINDIRS=$merge_bindirs -e BUNDELF_LIBPATH_TYPE=$libpath_type -e BUNDELF_BUNDLES_PATH=/bundles -e DIST=$build_dist -e ARCH=$arch bundelf-build:$build_config bash"
             echo "See log file: $build_log"
-            excerpt_log "$build_log"
+            log_elf_headers "$build_log" "$log_start" "bundelf-build:$build_config" "$arch" "$bundle_volume"
+            print_failure_log "$build_log" "$log_start"
             build_failed=1
             break
         fi
@@ -187,6 +212,8 @@ _run_verify_phase() {
     for test_dist in "${DISTRIBUTIONS[@]}"; do
         local test_config="${test_dist//:/}"
         local test_log="$RESULTS_DIR/logs/$CONTAINER_RUN_ATTEMPTS-$build_config-test-on-$test_config.log"
+        local test_image="bundelf-test:$test_config-$arch"
+        local log_start=1
 
         echo -n "Building container image for bundle tests (from $test_dist) ... "
 
@@ -205,11 +232,11 @@ EOF
         # Build test container image
         CONTAINER_BUILD_ATTEMPTS=$((CONTAINER_BUILD_ATTEMPTS + 1))
         if ! docker build -f "$docker_dir/Dockerfile.test" --platform "linux/$arch" \
-            -t "bundelf-test:$test_config" --progress=plain \
+            -t "$test_image" --progress=plain \
             "$docker_dir" >>"$test_log" 2>&1; then
             echo -e "${RED}Failed to build test container image${NC}"
             echo "See log file: $test_log"
-            excerpt_log "$test_log"
+            print_failure_log "$test_log" "$log_start"
             return 1
         else
             CONTAINER_BUILD_SUCCESSES=$((CONTAINER_BUILD_SUCCESSES + 1))
@@ -221,8 +248,10 @@ EOF
         for test_script in $(find "$SCRIPT_DIR/integration" -name "${TEST_PATTERN:-*.sh}" | sort); do
             echo -n "Testing bundle $(basename "$test_script") on $test_dist ... "
 
+            log_start=$(($(wc -l <"$test_log") + 1))
             CONTAINER_RUN_ATTEMPTS=$((CONTAINER_RUN_ATTEMPTS + 1))
-            if docker run --rm --platform "linux/$arch" \
+            if docker run --rm --init --name "bundelf-test-$RUN_ID-$CONTAINER_RUN_ATTEMPTS" --label "$RUN_LABEL" \
+                --platform "linux/$arch" \
                 -v "$SCRIPT_DIR:/tests/:ro" \
                 -v "$bundle_volume:/bundles:ro" \
                 -e TEST_PHASE=verify \
@@ -231,16 +260,17 @@ EOF
                 -e BUNDELF_BUNDLES_PATH="/bundles" \
                 -e DIST="$test_dist" \
                 -e ARCH="$arch" \
-                "bundelf-test:$test_config" \
+                "$test_image" \
                 bash "/tests/integration/$(basename "$test_script")" >>"$test_log" 2>&1; then
                 CONTAINER_RUN_SUCCESSES=$((CONTAINER_RUN_SUCCESSES + 1))
                 echo -e "${GREEN}✓ Test passed${NC}"
             else
                 echo -e "${RED}✗ Test failed on $test_dist${NC}"
                 echo "Reproduce build container with: docker run --rm -it --platform linux/$arch -v $SCRIPT_DIR:/tests/:ro -v $(dirname "$SCRIPT_DIR"):/bundelf:ro -v $bundle_volume:/bundles -e TEST_PHASE=build -e BUNDELF_PATH=/bundelf -e BUNDELF_MERGE_BINDIRS=$merge_bindirs -e BUNDELF_LIBPATH_TYPE=$libpath_type -e BUNDELF_BUNDLES_PATH=/bundles -e DIST=$build_dist -e ARCH=$arch bundelf-build:$build_config bash"
-                echo "Reproduce test container with : docker run --rm -it --platform linux/$arch -v $SCRIPT_DIR:/tests/:ro -v $bundle_volume:/bundles:ro -e TEST_PHASE=verify -e BUNDELF_MERGE_BINDIRS=$merge_bindirs -e BUNDELF_LIBPATH_TYPE=$libpath_type -e BUNDELF_BUNDLES_PATH=/bundles -e DIST=$test_dist -e ARCH=$arch bundelf-test:$test_config bash"
+                echo "Reproduce test container with : docker run --rm -it --platform linux/$arch -v $SCRIPT_DIR:/tests/:ro -v $bundle_volume:/bundles:ro -e TEST_PHASE=verify -e BUNDELF_MERGE_BINDIRS=$merge_bindirs -e BUNDELF_LIBPATH_TYPE=$libpath_type -e BUNDELF_BUNDLES_PATH=/bundles -e DIST=$test_dist -e ARCH=$arch $test_image bash"
                 echo "See log file: $test_log"
-                excerpt_log "$test_log"
+                log_elf_headers "$test_log" "$log_start" "bundelf-build:$build_config" "$arch" "$bundle_volume"
+                print_failure_log "$test_log" "$log_start"
                 verify_failed=1
                 break
             fi
@@ -322,6 +352,9 @@ print_summary() {
     # Clear EXIT as we're in this signal handler
     trap '' EXIT INT QUIT TERM
 
+    # Remove what an interrupted run leaves. The containers must go first, because Docker keeps a volume that is in use.
+    docker ps -aq --filter "label=$RUN_LABEL" | xargs -r docker rm -f >/dev/null || true
+    docker volume ls -q --filter "label=$RUN_LABEL" | xargs -r docker volume rm >/dev/null || true
     rm -rf "$TEST_WORKSPACE"
 
     # Print container-level summary before exit
@@ -355,6 +388,8 @@ echo "Results will be stored in: $RESULTS_DIR"
 echo "Test pattern: ${TEST_PATTERN:-all tests}"
 
 trap print_summary EXIT
+# Stop on Ctrl-C. This also needs 'docker run --init': without it, the test script is process 1, and ignores the signal.
+trap 'exit 130' INT
 
 # Main test execution loop
 for build_dist in "${DISTRIBUTIONS[@]}"; do

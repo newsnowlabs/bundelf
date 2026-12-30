@@ -31,7 +31,10 @@ case "${TEST_PHASE:-build}" in
         printf '\363\000' | dd of=/usr/lib/bundelf-test/foreign.so bs=1 seek=18 conv=notrunc 2>/dev/null
         plugin="$BUNDELF_CODE_PATH/usr/lib/bundelf-test/plugin.so"
 
-        BUNDELF_BINARIES="bash" BUNDELF_EXTRA_LIBS="/usr/lib/bundelf-test" "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle 2>&1 | tee /tmp/make-bundle.log || exit 1
+        log_versions bash
+        export BUNDELF_BINARIES="bash"
+        export BUNDELF_EXTRA_LIBS="/usr/lib/bundelf-test"
+        make_bundle || exit 1
 
         assert "library for another architecture is skipped" "grep \"SKIPPED: '.*/foreign.so'\" /tmp/make-bundle.log >/dev/null"
         assert "library for another architecture is unchanged" "cmp /usr/lib/bundelf-test/foreign.so \"$BUNDELF_CODE_PATH/usr/lib/bundelf-test/foreign.so\""
@@ -65,7 +68,6 @@ case "${TEST_PHASE:-build}" in
         # Write a type of relocation that does not exist into the program. glibc's loader reports this only when the program
         # runs.
         if command -v apk >/dev/null; then
-            apk add --no-cache binutils >/dev/null
             cp -p "$bin" /tmp/bin
             offset=$(readelf -SW "$bin" | sed -nr 's/.* \.rela\.dyn +RELA +[0-9a-f]+ ([0-9a-f]+) .*/\1/p')
             printf '\173' | dd of="$bin" bs=1 seek=$((0x$offset + 8)) conv=notrunc 2>/dev/null

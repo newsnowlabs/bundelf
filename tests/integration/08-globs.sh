@@ -33,7 +33,8 @@ case "${TEST_PHASE:-build}" in
 /usr/lib/second-line"
 
         record_binary_path "$PRIMARY_BIN"
-        "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle || exit 1
+        log_versions bash
+        make_bundle || exit 1
         ;;
 
     verify)

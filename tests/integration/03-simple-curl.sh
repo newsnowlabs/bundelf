@@ -40,7 +40,8 @@ case "${TEST_PHASE:-build}" in
         
         echo "Creating $PRIMARY_BIN bundle in $BUNDELF_CODE_PATH..."
         record_binary_path "$PRIMARY_BIN"
-        $BUNDELF_PATH/make-bundelf-bundle.sh --bundle || exit 1
+        log_versions curl
+        make_bundle || exit 1
         ;;
 
     verify)

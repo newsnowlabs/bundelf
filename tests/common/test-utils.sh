@@ -17,12 +17,67 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
+# The build phase keeps what can explain a failure in files with this prefix, for the verify phase
+BUILD_RECORD="${BUNDELF_BUNDLES_PATH:-}/$(basename "$0" .sh)"
+
 # Initialise test environment
 init_test_env() {
     if [ -z "${BUNDELF_CODE_PATH:-}" ]; then
         echo "Error: BUNDELF_CODE_PATH must be set"
         exit 1
     fi
+
+    echo "Distribution: $(. /etc/os-release && echo "$PRETTY_NAME") ($(uname -m))"
+}
+
+# Print the versions of the distribution, patchelf and the packages under test. Keep them for the verify phase, in which
+# run_bundled() prints them if a binary fails.
+log_versions() {
+    {
+        . /etc/os-release && echo "Build distribution: $PRETTY_NAME"
+        patchelf --version
+        if command -v apk >/dev/null; then
+            apk list --installed "$@" 2>/dev/null
+        else
+            dpkg-query -W "$@"
+        fi
+    } | tee "$BUILD_RECORD.versions"
+}
+
+# Make the bundle. If this fails, print what explains the failure. Otherwise, keep patchelf.log for the verify phase.
+make_bundle() {
+    local log=/tmp/make-bundle.log
+    rm -rf /tmp/bundelf.*
+    if bash "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle 2>&1 | tee "$log"; then
+        cat /tmp/bundelf.*/patchelf.log >>"$BUILD_RECORD.patchelf.log"
+        return 0
+    fi
+
+    echo "make-bundelf-bundle.sh --bundle failed. The last lines of patchelf.log:"
+    tail -n 20 /tmp/bundelf.*/patchelf.log
+    # tests/run-tests.sh finds these lines, and prints the ELF headers of the binaries. Three are sufficient.
+    sed -n 's/^- lib: \(.*\) \.\.\. BAD$/FAILED-BINARY: \1/p' "$log" | awk 'NR <= 3'
+    return 1
+}
+
+# Run a bundled binary, put its output in OUTPUT, and print it.
+# If the binary fails, print what explains the failure.
+run_bundled() {
+    local status=0
+    OUTPUT=$("$@" 2>&1) || status=$?
+    echo "Output of '$*': $OUTPUT"
+    [ "$status" -eq 0 ] && return 0
+
+    echo "Exit status: $status"
+    echo "Dynamic linker's --list output for '$1':"
+    "$BUNDELF_CODE_PATH/lib/ld" --list "$1" 2>&1 || echo "Dynamic linker's exit status: $?"
+    echo "Versions when the bundle was made:"
+    cat "$BUILD_RECORD.versions" || true
+    echo "Lines of patchelf.log for '$(basename "$1")':"
+    grep -F -A 3 -- "$(basename "$1")'" "$BUILD_RECORD.patchelf.log" || true
+    # tests/run-tests.sh finds this line, and prints the ELF headers of the binary
+    echo "FAILED-BINARY: $1"
+    return "$status"
 }
 
 # Clean up test environment
@@ -45,6 +100,7 @@ assert() {
         return 0
     else
         echo -e "${RED}FAIL${NC}"
+        echo "Failed check: $command"
         TESTS_FAILED=$((TESTS_FAILED + 1))
         return 1
     fi
@@ -86,16 +142,12 @@ verify_bundle_execution() {
     rel_path=$(find_binary_path "$binary") || return 1
     local binary_path="$BUNDELF_CODE_PATH/$rel_path"
 
-    # Execute the test command and capture output
-    local actual_output
-    if ! actual_output=$($binary_path $test_command 2>&1); then
-        echo "'$binary_path $test_command' failed: $actual_output"
+    if ! run_bundled "$binary_path" $test_command; then
         assert "command execution" false
     fi
-    echo "Output of '$binary_path $test_command': $actual_output"
 
     # Use a here-string: with pipefail, 'echo | grep -q' fails at random, because grep can exit before echo completes
-    assert "command execution" "grep -q ${expected_output@Q} <<< ${actual_output@Q}"
+    assert "command execution" "grep -q ${expected_output@Q} <<< ${OUTPUT@Q}"
 }
 
 # Print test summary

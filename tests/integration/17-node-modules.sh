@@ -58,11 +58,10 @@ case "${TEST_PHASE:-build}" in
         cat "$BUNDELF_CODE_PATH.modules"
         assert "native modules load without a bundle" "[ -s \"$BUNDELF_CODE_PATH.modules\" ]"
 
-        status=0
-        BUNDELF_DYNAMIC_PATHS="$APP" BUNDELF_NODE_PATH="$APP/node" \
-            "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle 2>&1 | tee /tmp/output || status=$?
-        assert "bundle is made" "[ $status -eq 0 ]"
-        assert "BUNDELF_NODE_PATH gives a warning" "grep 'WARNING: BUNDELF_NODE_PATH is ignored' /tmp/output >/dev/null"
+        log_versions patchelf
+        export BUNDELF_DYNAMIC_PATHS="$APP" BUNDELF_NODE_PATH="$APP/node"
+        make_bundle || exit 1
+        assert "BUNDELF_NODE_PATH gives a warning" "grep 'WARNING: BUNDELF_NODE_PATH is ignored' /tmp/make-bundle.log >/dev/null"
 
         print_test_summary
         ;;
@@ -71,13 +70,13 @@ case "${TEST_PHASE:-build}" in
         echo "Phase: Verifying bundle..."
 
         node="$BUNDELF_CODE_PATH$APP/node"
-        assert "node runs" "\"$node\" --version"
+        assert "node runs" "run_bundled \"$node\" --version"
         while IFS= read -r module; do
-            assert "node loads ${module##*/}" "\"$node\" -e \"require('$BUNDELF_CODE_PATH$module')\""
+            assert "node loads ${module##*/}" "run_bundled \"$node\" -e \"require('$BUNDELF_CODE_PATH$module')\""
         done <"$BUNDELF_CODE_PATH.modules"
 
         if [ -f "$BUNDELF_CODE_PATH$APP/out/server-main.js" ]; then
-            assert "OpenVSCode starts" "\"$node\" \"$BUNDELF_CODE_PATH$APP/out/server-main.js\" --version"
+            assert "OpenVSCode starts" "run_bundled \"$node\" \"$BUNDELF_CODE_PATH$APP/out/server-main.js\" --version"
         fi
 
         print_test_summary

@@ -42,7 +42,8 @@ case "${TEST_PHASE:-build}" in
         
         echo "Creating bash bundle in $BUNDELF_CODE_PATH..."
         record_binary_path "bash"
-        $BUNDELF_PATH/make-bundelf-bundle.sh --bundle || exit 1
+        log_versions bash
+        make_bundle || exit 1
         ;;
 
     verify)
