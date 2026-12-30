@@ -40,7 +40,7 @@
 # - BUNDELF_EXTRA_LIBS - list extra libraries to be scanned and copied
 # - BUNDELF_CODE_PATH - path where binaries and libraries will be copied to
 # - BUNDELF_EXEC_PATH - path where binaries and libraries will be executed from
-# = BUNDELF_MERGE_BINDIRS - non-empty if all specified binaries should be copied to $BUNDELF_CODE_PATH/bin
+# - BUNDELF_MERGE_BINDIRS - non-empty if all specified binaries should be copied to $BUNDELF_CODE_PATH/bin
 # - BUNDELF_LIBPATH_TYPE - whether to use absolute or relative paths (the default) for RPATH
 # - BUNDELF_NODE_PATH - [optional] path to the node binary, if required to ensure ldd can resolve all library paths in .node files
 # - BUNDELF_EXTRA_SYSTEM_LIB_PATHS - [optional] list of extra system library paths to be added to the RPATH
@@ -261,7 +261,7 @@ scan_extra_libs() {
 find_lib_deps() {
   # Use ldd to find library dependencies. The sed regex requires the resolved path to start with '/'
   # to exclude ldd's "not found" output (e.g. "libfoo.so => not found") which would otherwise
-  # cause the word "not" to be captured as a path by the non-greedy match.
+  # cause the word "not" to be captured as a path.
   cat "$@" | sort -u | xargs -P "$(nproc)" -I '{}' ldd '{}' 2>/dev/null | sed -nr 's/^\s*(.*)=>\s*(\/[^ ]*)\s.*$/\2/p' | sort -u
 }
 
@@ -382,7 +382,7 @@ replace_link_new() {
 }
 
 # Function to replace links with direct copies when using relative RPATHs.
-# Deprecated in 1.1.5: superseded by replace_link_new, which preserves same-directory symlinks.
+# Not called: this replaces every link, whereas replace_link_new keeps links within the same directory.
 replace_link() {
     local file="$1"
     local tmp_file
@@ -460,7 +460,7 @@ generate_unique_rpath() {
 }
 
 patch_binaries_and_libs_rpath() {
-  # For all ELF libs, set the RPATH to our own, and force RPATH use.
+  # For all ELF binaries and libs, set the RPATH to our own, and force RPATH use.
   local p
   local rpath
   local rpath_template
@@ -535,7 +535,7 @@ copy_and_scan_for_dynamics() {
 
   for q in "$@"
   do
-    # Skip non-existent paths
+    # Skip anything that is not a directory
     [ -d "$q" ] || continue
 
     tar cv "$q" 2>/dev/null | tar x -C "$BUNDELF_CODE_PATH/"
@@ -614,7 +614,7 @@ all() {
   # Iteratively find all library dependencies of libraries in 'libs', until no new libraries are found
   while true
   do
-    # Find library dependencies of libraries in 'libs'; write to 'libs-new'
+    # Find library dependencies of libraries in 'libs'; append to 'libs-deps'
     find_lib_deps "$TMP/libs" >>"$TMP/libs-deps"
 
     sort -u "$TMP/libs" "$TMP/libs-deps" >"$TMP/libs-new"
@@ -655,7 +655,7 @@ all() {
 # are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
 if [ "$1" = "--verify" ]; then
   # Check the full list for any library dependencies being inadvertently resolved outside the install location.
-  # Returns true if OK, false on any problems.
+  # Exits 0 if OK, 1 on any problems.
   init || exit 1
   verify
 elif [ "$1" = "--bundle" ]; then
