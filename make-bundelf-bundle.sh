@@ -573,15 +573,17 @@ all() {
   # paths (newly copied + pre-existing) to 'libs-copied-final', for use by patch_binaries_and_libs_rpath.
   copy_libs "$TMP/libs" >"$TMP/libs-copied-final"
 
-  # Patch interpreter on all ELF binaries in 'bins-copied'
-  patch_binaries_interpreter "$TMP/bins-copied"
-
   # Generate non-unique list of system library paths:
   generate_system_lib_paths "$TMP/libs-copied-final" >>"$TMP/system-lib-paths"
   generate_extra_system_lib_paths "${_extra_syslibpaths[@]}" >>"$TMP/system-lib-paths"
 
   # Patch RPATH on all binaries in 'bins-copied' and libs in 'libs-copied-final'
   patch_binaries_and_libs_rpath "$TMP/bins-copied" "$TMP/libs-copied-final"
+
+  # Patch interpreter on all ELF binaries in 'bins-copied', and stop on any failure.
+  # The RPATH must be set first: patchelf (seen with 0.17.2 and 0.18.0) corrupts non-PIE executables if the
+  # RPATH is set after the interpreter, because it extends a segment over the one that follows it in memory.
+  patch_binaries_interpreter "$TMP/bins-copied"
 
   # Write a summary of binaries and libraries to BUNDELF_CODE_PATH
   write_digest
