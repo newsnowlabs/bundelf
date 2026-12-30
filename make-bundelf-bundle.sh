@@ -64,6 +64,9 @@ LD_BIN=$(basename "$LD_PATH")
 
 TMP=/tmp/bundelf.$$
 
+# Match the description that 'file' prints after the colon, and not the filename
+DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
+
 append() {
   while read line; do echo "${line}${1}"; done
 }
@@ -489,16 +492,25 @@ copy_and_scan_for_dynamics() {
 
     tar cv "$q" 2>/dev/null | tar x -C "$BUNDELF_CODE_PATH/"
 
-    find "$q" -type f ! -name '*.o' -print0 | xargs -0 -P $(nproc) -I '{}' hexdump -n 4 -e '4/1 "%2x" " {}\n"' {} | sed '/^7f454c46/!d; s/^7f454c46 //' | xargs -P $(nproc) file | grep dynamically
+    find "$q" -type f -print0 | xargs -0 -P $(nproc) -I '{}' hexdump -n 4 -e '4/1 "%2x" " {}\n"' {} | sed '/^7f454c46/!d; s/^7f454c46 //' | xargs -P $(nproc) file | grep "$DYNAMICALLY_LINKED"
   done
 }
 
-get_dynamics_interpretable() {
-  grep interpreter "$@" | cut -d':' -f1 | sed -r "s!^!$BUNDELF_CODE_PATH!"
-}
+# Add each file that 'file' has described to 'bins-copied' if it has an interpreter, and otherwise to 'libs-copied'.
+# Match the description after the colon, not a filename such as Python's '_interpreters.*.so'.
+classify_dynamics() {
+  local line path
 
-get_dynamics_noninterpretable() {
-  grep -v interpreter "$@" | cut -d':' -f1 | sed -r "s!^!$BUNDELF_CODE_PATH!"
+  while IFS= read -r line
+  do
+    path="${line%%:*}"
+    path="$BUNDELF_CODE_PATH/${path#/}"
+    if [[ "$line" = *:*", interpreter "* ]]; then
+      echo "$path" >>"$TMP/bins-copied"
+    else
+      echo "$path"
+    fi
+  done <"$TMP/scanned-dynamics" >"$TMP/libs-copied"
 }
 
 write_digest() {
@@ -544,11 +556,8 @@ all() {
   # Scan for additional dynamic binaries and libs
   copy_and_scan_for_dynamics "${_dynpaths[@]}" >>"$TMP/scanned-dynamics"
 
-  # Add the intepretable dynamics to 'bins-copied'
-  get_dynamics_interpretable "$TMP/scanned-dynamics" >>"$TMP/bins-copied"
-
-  # Add the non-intepretable dynamics to 'libs-copied'
-  get_dynamics_noninterpretable "$TMP/scanned-dynamics" >>"$TMP/libs-copied"
+  # Add the dynamics to 'bins-copied' and 'libs-copied'
+  classify_dynamics
 
   # Scan for extra libraries not formally declared as dependencies
   scan_extra_libs "${_extra_libs[@]}" >>"$TMP/libs-extra"
