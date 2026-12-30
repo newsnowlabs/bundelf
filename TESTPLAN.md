@@ -26,7 +26,8 @@ tests/
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
 │   ├── 05-simple-imagemagick.sh       # A binary with many libraries
 │   ├── 06-simple-python3.sh           # Standard library with extension modules
-│   └── 08-globs.sh                    # Globs and multi-line values
+│   ├── 08-globs.sh                    # Globs and multi-line values
+│   └── 09-verify-detects-faults.sh    # Faults that --verify must report
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -34,6 +35,7 @@ tests/
 
 `make-bundelf-bundle.sh --verify` checks a bundle, and `--bundle` runs the same checks after it makes one:
 
+- The dynamic linker is in the bundle, and is an ELF file.
 - The interpreter of each binary is the bundled dynamic linker.
 - The RPATH of each file is correct for `BUNDELF_LIBPATH_TYPE`.
 - No symlink in the bundle is broken.
@@ -47,6 +49,9 @@ tests/
 - The bundle runs from a read-only mount.
 - Python loads extension modules from the bundle.
 - Globs and multi-line values in the input variables are expanded.
+- `--verify` reports a missing or damaged dynamic linker, a missing symbol version, an unsupported relocation on musl, a missing library that a program needs, and a library outside the bundle.
+- `--verify` gives only a warning if a library that no program needs cannot be loaded.
+- A library for another processor architecture is copied unchanged, with a message.
 
 ## What the tests do not cover
 

@@ -62,10 +62,15 @@ if [ -z "$LD_PATH" ]; then
 fi
 LD_BIN=$(basename "$LD_PATH")
 
-TMP=/tmp/bundelf.$$
-
 # Match the description that 'file' prints after the colon, and not the filename
 DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
+
+is_elf() {
+  local magic
+  # With '-d ""', read stops at a NUL character. It would otherwise skip them, and read all of a large file of NULs.
+  LC_ALL=C IFS= read -r -d '' -n 4 magic <"$1" 2>/dev/null
+  [ "$magic" = $'\x7fELF' ]
+}
 
 append() {
   while read line; do echo "${line}${1}"; done
@@ -143,28 +148,106 @@ _verify_symlinks() {
   return $status
 }
 
+# Output the class, byte order and processor architecture in the header of an ELF file
+elf_architecture() {
+  od -An -tx1 -N20 "$1" 2>/dev/null | tr -d ' \n' | cut -c9-12,37-40
+}
+
+# Remove files for another processor architecture from the lists of files to patch and verify, because the dynamic linker
+# cannot load them. An application can include such files, e.g. the prebuilt files of a Node module.
+remove_foreign_files() {
+  local architecture file
+  architecture=$(elf_architecture "$LD_PATH")
+
+  while IFS= read -r file
+  do
+    if ! is_elf "$file" || [ "$(elf_architecture "$file")" = "$architecture" ]; then
+      echo "$file"
+    else
+      echo "SKIPPED: '$file' is for another processor architecture, so it is not patched" >&2
+    fi
+  done < <(sort -u "$TMP/libs-copied-final") >"$TMP/native"
+  mv "$TMP/native" "$TMP/libs-copied-final"
+
+  # 'libs-copied-final' includes the files in 'bins-copied'
+  grep -xFf "$TMP/bins-copied" "$TMP/libs-copied-final" >"$TMP/native"
+  mv "$TMP/native" "$TMP/bins-copied"
+}
+
 _verify_library_resolution() {
   # Check that all dynamic library dependencies are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
+  # A library that the dynamic linker cannot load on its own gives a warning only: it can be an optional plugin, whose
+  # dependencies the build system does not have. If a program needs the library to start, the check of the program fails.
   # Returns 0 if all OK, 1 if any problems found
   local status=0
+  local lib list_status name path line unresolved_symbols
+  local -a problems unloadable
   echo "Verifying library resolution..." >&2
 
-  local BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
-  local BUNDELF_EXEC_PATH_REGEX=$(escape_regex "$BUNDELF_EXEC_PATH")
-  local LD_BIN_REGEX=$(escape_regex "$LD_BIN")
+  # bash runs a file that is not a program, e.g. an empty file, as a script, which can exit with status 0
+  if ! is_elf "$BUNDELF_CODE_PATH$LD_PATH"; then
+    echo "BAD: The dynamic linker '$BUNDELF_CODE_PATH$LD_PATH' is missing or damaged" >&2
+    return 1
+  fi
 
   while IFS= read -r lib; do
     echo -n "- lib: $lib ... " >&2
-    "$BUNDELF_CODE_PATH$LD_PATH" --list "$lib" 2>/dev/null | sed -nr '/=>/!d; s/^\s*(\S+)\s*=>\s*(.*?)(\s*\(0x[0-9a-f]+\))?$/- \2 \1/;/^.+$/p;' | egrep -v -- "^- ($BUNDELF_CODE_PATH_REGEX/|$BUNDELF_EXEC_PATH_REGEX/.*/$LD_BIN_REGEX)"
+    problems=()
+    unloadable=()
+    unresolved_symbols=
 
-    if [ $? -eq 0 ]; then
+    # Keep the two streams apart: stdout lists the dependencies, and stderr holds the errors
+    # The outer redirection discards the message that bash prints if the loader crashes.
+    {
+      "$BUNDELF_CODE_PATH$LD_PATH" --list "$lib" >"$TMP/loader-output" 2>"$TMP/loader-errors"
+      list_status=$?
+    } 2>/dev/null
+
+    # Dependencies that resolve to a path outside the bundle, from lines such as 'libz.so.1 => /lib/libz.so.1 (0x7f...)'.
+    # glibc's loader prints only the path, with no arrow, if a file names its dependency by a path.
+    while IFS= read -r line; do
+      line=${line#"${line%%[![:space:]]*}"}
+      case "$line" in
+        *" => "*) name=${line%% => *}; path=${line#* => } ;;
+        */*) name=; path=$line ;;
+        *) continue ;;
+      esac
+      path=${path% (0x*}
+      case "$path" in
+        "$BUNDELF_CODE_PATH"/* | "$BUNDELF_EXEC_PATH"/*/"$LD_BIN") ;;
+        *) problems+=("- $path${name:+ $name}") ;;
+      esac
+    done <"$TMP/loader-output"
+
+    # Libraries and symbol versions that the loader cannot find. musl's loader names every missing library, and glibc's
+    # only the first. glibc's loader exits with status 0 if a symbol version is missing.
+    # musl's loader reports both missing symbols and other failures as errors in relocation.
+    while IFS= read -r line; do
+      case "$line" in
+        "Error relocating"*": symbol not found" | *"undefined symbol"*) unresolved_symbols=1 ;;
+        "Error loading shared library"* | "Error relocating"* | *": version \`"*"' not found"* | \
+          *"error while loading shared libraries: "*": cannot open shared object file"*) unloadable+=("- $line") ;;
+      esac
+    done <"$TMP/loader-errors"
+
+    # Any other loader failure. Unresolved symbols are permitted, because plugins (e.g. '.node' files and
+    # QEMU modules) use symbols that the program that loads them provides.
+    if [ "$list_status" -ne 0 ] && [ ${#problems[@]} -eq 0 ] && [ ${#unloadable[@]} -eq 0 ] && [ -z "$unresolved_symbols" ]; then
+      problems+=("- loader exit status $list_status: $(cat "$TMP/loader-output" "$TMP/loader-errors")")
+    fi
+
+    if [ ${#problems[@]} -gt 0 ] ||
+       { [ ${#unloadable[@]} -gt 0 ] && grep -qxF -- "$lib" "$BUNDELF_CODE_PATH/.binelfs"; }; then
       status=1
       echo "BAD" >&2
+      printf '%s\n' "${problems[@]}" "${unloadable[@]}"
+    elif [ ${#unloadable[@]} -gt 0 ]; then
+      echo "WARNING: this library cannot be loaded, because the bundle does not have all that it needs" >&2
+      printf '%s\n' "${unloadable[@]}" >&2
     else
       echo "GOOD" >&2
     fi
-    sleep 0.01
-  done < <(cat "$BUNDELF_CODE_PATH/.binelfs" "$BUNDELF_CODE_PATH/.libelfs")
+  done < <(sort -u "$BUNDELF_CODE_PATH/.binelfs" "$BUNDELF_CODE_PATH/.libelfs")
   return $status
 }
 
@@ -530,17 +613,8 @@ init() {
 
   [ -n "$depsmissing" ] && return 1
 
-  # Initialise
-  mkdir -p "$TMP"
-  >"$TMP/bins-copied"
-  >"$TMP/libs-copied"
-  >"$TMP/libs-copied-final"
-  >"$TMP/libs"
-  >"$TMP/libs-extra"
-  >"$TMP/libs-deps"
-  >"$TMP/libs-new"
-  >"$TMP/scanned-dynamics"
-  >"$TMP/system-lib-paths"
+  # Initialise. The name of the directory must be hard to guess, because another user could put symlinks at a known path.
+  TMP=$(mktemp -d /tmp/bundelf.XXXXXXXXXX) || return 1
 }
 
 all() {
@@ -586,6 +660,8 @@ all() {
   # Copy system libraries from 'libs' to BUNDELF_CODE_PATH and write the complete set of destination
   # paths (newly copied + pre-existing) to 'libs-copied-final', for use by patch_binaries_and_libs_rpath.
   copy_libs "$TMP/libs" >"$TMP/libs-copied-final"
+
+  remove_foreign_files
 
   # Generate non-unique list of system library paths:
   generate_system_lib_paths "$TMP/libs-copied-final" >>"$TMP/system-lib-paths"
