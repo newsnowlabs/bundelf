@@ -26,7 +26,8 @@ tests/
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
 │   ├── 05-simple-imagemagick.sh       # A binary with many libraries
 │   ├── 06-simple-python3.sh           # Standard library with extension modules
-│   └── 08-globs-and-exec-path.sh      # Globs, multi-line values and a separate exec path
+│   ├── 08-globs-and-exec-path.sh      # Globs, multi-line values and a separate exec path
+│   └── 09-verify-detects-faults.sh    # Faults that --verify must report
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -47,6 +48,7 @@ tests/
 - The bundle runs from a read-only mount.
 - Python loads extension modules from the bundle.
 - A bundle runs from a `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
+- `--verify` reports a missing dynamic linker, library or symbol version.
 
 ## What the tests do not cover
 

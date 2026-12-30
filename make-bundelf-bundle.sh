@@ -144,19 +144,51 @@ _verify_library_resolution() {
   # Check that all dynamic library dependencies are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
   # Returns 0 if all OK, 1 if any problems found
   local status=0
+  local lib list_status name arrow path line unresolved_symbols
+  local -a problems
   echo "Verifying library resolution..." >&2
-
-  local BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
-  local BUNDELF_EXEC_PATH_REGEX=$(escape_regex "$BUNDELF_EXEC_PATH")
-  local LD_BIN_REGEX=$(escape_regex "$LD_BIN")
 
   while IFS= read -r lib; do
     echo -n "- lib: $lib ... " >&2
-    "$BUNDELF_CODE_PATH$LD_PATH" --list "$lib" 2>/dev/null | sed -nr '/=>/!d; s/^\s*(\S+)\s*=>\s*(.*?)(\s*\(0x[0-9a-f]+\))?$/- \2 \1/;/^.+$/p;' | egrep -v -- "^- ($BUNDELF_CODE_PATH_REGEX/|$BUNDELF_EXEC_PATH_REGEX/.*/$LD_BIN_REGEX)"
+    problems=()
+    unresolved_symbols=
 
-    if [ $? -eq 0 ]; then
+    # Keep the two streams apart: stdout lists the dependencies, and stderr holds the errors
+    # The outer redirection discards the message that bash prints if the loader crashes.
+    {
+      "$BUNDELF_CODE_PATH$LD_PATH" --list "$lib" >"$TMP/loader-output" 2>"$TMP/loader-errors"
+      list_status=$?
+    } 2>/dev/null
+
+    # Dependencies that resolve to a path outside the bundle, from lines such as 'libz.so.1 => /lib/libz.so.1 (0x7f...)'
+    while read -r name arrow path; do
+      [ "$arrow" = "=>" ] || continue
+      path=${path% (0x*}
+      case "$path" in
+        "$BUNDELF_CODE_PATH"/* | "$BUNDELF_EXEC_PATH"/*/"$LD_BIN") ;;
+        *) problems+=("- $path $name") ;;
+      esac
+    done <"$TMP/loader-output"
+
+    # Dependencies that musl's loader cannot find, and symbol versions that glibc's loader cannot find.
+    # glibc's loader exits with status 0 if a symbol version is missing.
+    while IFS= read -r line; do
+      case "$line" in
+        "Error loading shared library"* | *": version \`"*"' not found"*) problems+=("- $line") ;;
+        "Error relocating"* | *"undefined symbol"*) unresolved_symbols=1 ;;
+      esac
+    done <"$TMP/loader-errors"
+
+    # Any other loader failure. Unresolved symbols are permitted, because plugins (e.g. '.node' files and
+    # QEMU modules) use symbols that the program that loads them provides.
+    if [ "$list_status" -ne 0 ] && [ ${#problems[@]} -eq 0 ] && [ -z "$unresolved_symbols" ]; then
+      problems+=("- loader exit status $list_status: $(cat "$TMP/loader-output" "$TMP/loader-errors")")
+    fi
+
+    if [ ${#problems[@]} -gt 0 ]; then
       status=1
       echo "BAD" >&2
+      printf '%s\n' "${problems[@]}"
     else
       echo "GOOD" >&2
     fi
