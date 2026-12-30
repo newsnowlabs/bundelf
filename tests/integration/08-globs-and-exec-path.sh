@@ -34,7 +34,8 @@ case "${TEST_PHASE:-build}" in
         export BUNDELF_EXTRA_LIBS="/usr/lib/globbed/*.so
 /usr/lib/second-line"
 
-        "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle || exit 1
+        log_versions bash
+        make_bundle || exit 1
         ;;
 
     verify)
@@ -50,7 +51,8 @@ case "${TEST_PHASE:-build}" in
         rel_path=$(find_binary_path "$PRIMARY_BIN" "$BUNDELF_MERGE_BINDIRS") || exit 1
         assert "bundle does not run before it is at the exec path" "! \"$BUNDELF_CODE_PATH/$rel_path\" -c true 2>/dev/null"
         cp -a "$BUNDELF_CODE_PATH" "$BUNDELF_EXEC_PATH"
-        assert "bundle runs from the exec path" "[ \"\$(\"$BUNDELF_EXEC_PATH/$rel_path\" -c 'echo ok')\" = ok ]"
+        run_bundled "$BUNDELF_EXEC_PATH/$rel_path" -c 'echo ok' || true
+        assert "bundle runs from the exec path" "[ ${OUTPUT@Q} = ok ]"
 
         print_test_summary
         ;;

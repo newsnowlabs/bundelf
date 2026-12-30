@@ -41,7 +41,8 @@ case "${TEST_PHASE:-build}" in
         export BUNDELF_BINARIES="busybox"
         
         echo "Creating BusyBox bundle in $BUNDELF_CODE_PATH..."
-        $BUNDELF_PATH/make-bundelf-bundle.sh --bundle || exit 1
+        log_versions busybox
+        make_bundle || exit 1
         ;;
 
     verify)

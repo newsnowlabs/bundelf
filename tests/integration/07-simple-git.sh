@@ -44,7 +44,8 @@ case "${TEST_PHASE:-build}" in
         fi
 
         echo "Creating $PRIMARY_BIN bundle in $BUNDELF_CODE_PATH..."
-        bash $BUNDELF_PATH/make-bundelf-bundle.sh --bundle || exit 1
+        log_versions git
+        make_bundle || exit 1
 
         if [ -n "$BUNDELF_MERGE_BINDIRS" ]; then
           # Make the necessary links in the merged directory
@@ -70,10 +71,10 @@ case "${TEST_PHASE:-build}" in
         tmpd=$(mktemp -d)
         pushd "$tmpd" >/dev/null
         TESTS_TOTAL=$((TESTS_TOTAL + 1)); echo -n "Testing git init and commit ... "
-        if "$git_bin" init -q \
+        if run_bundled "$git_bin" init -q \
            && echo ok > f.txt \
-           && "$git_bin" add f.txt \
-           && GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@a "$git_bin" commit -qm msg; then
+           && run_bundled "$git_bin" add f.txt \
+           && GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@a run_bundled "$git_bin" commit -qm msg; then
           echo -e "${GREEN}PASS${NC}"; TESTS_PASSED=$((TESTS_PASSED + 1));
         else
           echo -e "${RED}FAIL${NC}"; TESTS_FAILED=$((TESTS_FAILED + 1));

@@ -22,7 +22,9 @@ case "${TEST_PHASE:-build}" in
     build)
         echo "Phase: Building bundle..."
 
-        BUNDELF_BINARIES="bash" "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle || exit 1
+        log_versions bash
+        export BUNDELF_BINARIES="bash"
+        make_bundle || exit 1
 
         assert "good bundle passes" "verify_bundle"
 

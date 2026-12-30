@@ -39,7 +39,8 @@ case "${TEST_PHASE:-build}" in
         export BUNDELF_BINARIES="$PRIMARY_BIN"
         
         echo "Creating $PRIMARY_BIN bundle in $BUNDELF_CODE_PATH..."
-        $BUNDELF_PATH/make-bundelf-bundle.sh --bundle || exit 1
+        log_versions imagemagick
+        make_bundle || exit 1
         ;;
 
     verify)

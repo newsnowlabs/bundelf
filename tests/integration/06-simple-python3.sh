@@ -42,7 +42,8 @@ case "${TEST_PHASE:-build}" in
         export BUNDELF_DYNAMIC_PATHS="$stdlib"
         
         echo "Creating $PRIMARY_BIN bundle in $BUNDELF_CODE_PATH..."
-        $BUNDELF_PATH/make-bundelf-bundle.sh --bundle || exit 1
+        log_versions python3
+        make_bundle || exit 1
         ;;
 
     verify)
@@ -62,9 +63,8 @@ case "${TEST_PHASE:-build}" in
         binary_path="$BUNDELF_CODE_PATH/$rel_path"
         TESTS_TOTAL=$((TESTS_TOTAL + 1))
         echo -n "Testing python3 dynamic imports ... "
-        output=$(PYTHONHOME="$BUNDELF_CODE_PATH/usr" "$binary_path" -c 'import ssl,sqlite3,ctypes,hashlib; print("ok")' 2>&1) || true
-        echo "$output"
-        if [ "$output" = ok ]; then
+        if PYTHONHOME="$BUNDELF_CODE_PATH/usr" run_bundled "$binary_path" -c 'import ssl,sqlite3,ctypes,hashlib; print("ok")' \
+           && [ "$OUTPUT" = ok ]; then
           echo -e "${GREEN}PASS${NC}"; TESTS_PASSED=$((TESTS_PASSED + 1));
         else
           echo -e "${RED}FAIL${NC}"; TESTS_FAILED=$((TESTS_FAILED + 1));

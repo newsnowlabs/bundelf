@@ -18,6 +18,8 @@ case "${TEST_PHASE:-build}" in
     build)
         echo "Phase: Building bundle..."
 
+        log_versions bash
+
         mkdir -p /usr/lib/not-elf
         echo "This is text" >/usr/lib/not-elf/text.so
 
@@ -25,7 +27,7 @@ case "${TEST_PHASE:-build}" in
         export BUNDELF_EXTRA_LIBS="/usr/lib/not-elf"
 
         status=0
-        output=$("$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle 2>&1) || status=$?
+        output=$(make_bundle 2>&1) || status=$?
         echo "$output"
         assert "build stops" "[ $status -ne 0 ]"
         assert "error names the file" "grep -q \"Cannot patch '$BUNDELF_CODE_PATH/usr/lib/not-elf/text.so'\" <<< ${output@Q}"
