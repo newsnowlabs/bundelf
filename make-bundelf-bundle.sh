@@ -84,7 +84,8 @@ _verify_interpreter_paths() {
 
   while IFS= read -r bin; do
     echo -n "- interp: $bin ... " >&2
-    local interpreter=$(patchelf --print-interpreter "$bin" 2>/dev/null)
+    local interpreter
+    interpreter=$(patchelf --print-interpreter "$bin" 2>/dev/null)
     if [ "$interpreter" != "$BUNDELF_EXEC_PATH$LD_PATH" ]; then
       echo "BAD (interpreter: $interpreter)" >&2
       status=1
@@ -99,14 +100,16 @@ _verify_rpath_settings() {
   # Verify RPATH settings match expected patterns for relative/absolute mode
   # Returns 0 if all OK, 1 if any problems found
 
-  local BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
+  local BUNDELF_CODE_PATH_REGEX
+  BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
 
   local status=0
   echo "Verifying RPATH settings..." >&2
 
   while IFS= read -r file; do
     echo -n "- RPATH: $file ... " >&2
-    local rpath=$(patchelf --print-rpath "$file" 2>/dev/null)
+    local rpath
+    rpath=$(patchelf --print-rpath "$file" 2>/dev/null)
 
     if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
       # For absolute mode, all RPATHs should start with BUNDELF_CODE_PATH (or be empty, should no dynamic libraries be referenced by any bundled binaries)
@@ -118,7 +121,7 @@ _verify_rpath_settings() {
       fi
     else
       # For relative mode, all RPATHs should use $ORIGIN (or be empty, should no dynamic libraries be referenced by any bundled binaries)
-      if ! echo "$rpath" | grep -qE '^(\$ORIGIN|$)'; then
+      if [[ -n "$rpath" && "$rpath" != '$ORIGIN'* ]]; then
         echo "BAD (expected \$ORIGIN)" >&2
         status=1
       else
@@ -255,7 +258,7 @@ verify() {
   local final_status=0
 
   # Deduce BUNDELF_CODE_PATH from this script's execution path, when needed (useful when called with --verify within an alternative environment).
-  [ -z "$BUNDELF_CODE_PATH" ] && BUNDELF_CODE_PATH=$(realpath $(dirname $0)/..)
+  [ -z "$BUNDELF_CODE_PATH" ] && BUNDELF_CODE_PATH=$(realpath "$(dirname "$0")/..")
 
   # Fast verifications
   _verify_interpreter_paths || final_status=1
@@ -280,8 +283,10 @@ copy_binaries() {
 
   for bin in "$@"
   do
-    local file="$(which "$bin")"
-    local basename="$(basename "$file")"
+    local file
+    file="$(which "$bin")"
+    local basename
+    basename="$(basename "$file")"
 
     if [ -n "$file" ]; then
       if [ -z "$BUNDELF_MERGE_BINDIRS" ]; then
@@ -310,13 +315,14 @@ find_lib_deps() {
   # Use ldd to find library dependencies. The sed regex requires the resolved path to start with '/'
   # to exclude ldd's "not found" output (e.g. "libfoo.so => not found") which would otherwise
   # cause the word "not" to be captured as a path by the non-greedy match.
-  cat "$@" | sort -u | xargs -P $(nproc) -I '{}' ldd '{}' 2>/dev/null | sed -nr 's/^\s*(.*)=>\s*(\/[^ ]*)\s.*$/\2/p' | sort -u
+  cat "$@" | sort -u | xargs -P "$(nproc)" -I '{}' ldd '{}' 2>/dev/null | sed -nr 's/^\s*(.*)=>\s*(\/[^ ]*)\s.*$/\2/p' | sort -u
 }
 
 copy_libs() {
   mkdir -p "$BUNDELF_CODE_PATH"
 
-  local BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
+  local BUNDELF_CODE_PATH_REGEX
+  BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
 
   # For each resolved library filepath, copy $file to the install location.
   #
@@ -337,7 +343,8 @@ copy_libs() {
     # If $file is a symlink, then copy its target too, as the target might not otherwise be copied.
     if [ -L "$file" ]; then
       # local target=$(realpath -m "$(dirname "$file")/$(readlink "$file")")
-      local target=$(dirname "$file")/$(readlink "$file")
+      local target
+      target=$(dirname "$file")/$(readlink "$file")
       mkdir -p "$BUNDELF_CODE_PATH$(dirname "$target")"
       cp -a "$target" "$BUNDELF_CODE_PATH$(dirname "$target")/"
     fi
@@ -376,16 +383,21 @@ replace_link_new() {
 
   # Handle symlinks - only replace if target is in a different directory
   if [ -L "$file" ]; then
-    local link_target=$(readlink "$file")
-    local file_dir=$(dirname "$(realpath "$file")")
+    local link_target
+    link_target=$(readlink "$file")
+    local file_dir
+    file_dir=$(dirname "$(realpath "$file")")
 
     if [ "${link_target#/}" = "$link_target" ]; then
         # Relative symlink: Resolve target relative to symlink location
-        local target_full="$(cd "$(dirname "$file")" && realpath -m "$link_target")"
-        local target_dir=$(dirname "$target_full")
+        local target_full
+        target_full="$(cd "$(dirname "$file")" && realpath -m "$link_target")"
+        local target_dir
+        target_dir=$(dirname "$target_full")
     else
         # Absolute symlink: Already have full path
-        local target_dir=$(dirname "$(realpath "$link_target")")
+        local target_dir
+        target_dir=$(dirname "$(realpath "$link_target")")
     fi
 
     if [ "$file_dir" != "$target_dir" ]; then
@@ -396,15 +408,17 @@ replace_link_new() {
   fi
 
   # Handle hard links - only replace if any hard link is in a different directory
-  local link_count=$(stat -c %h "$file")
+  local link_count
+  link_count=$(stat -c %h "$file")
   if [ "$link_count" -gt 1 ]; then
-    local file_dir=$(dirname "$file")
+    local file_dir
+    file_dir=$(dirname "$file")
     local needs_replacement=0
 
     # Find all hard links to this inode and check their directories
-    local inode=$(stat -c %i "$file")
     while IFS= read -r linked_file; do
-      local linked_dir=$(dirname "$linked_file")
+      local linked_dir
+      linked_dir=$(dirname "$linked_file")
       if [ "$linked_dir" != "$file_dir" ]; then
         needs_replacement=1
         break
@@ -437,10 +451,12 @@ replace_link() {
 
     # Handle hard links
     # If the link count is greater than 1, the file is a hard link
-    local link_count=$(stat -c %h "$file")
+    local link_count
+    link_count=$(stat -c %h "$file")
     if [ "$link_count" -gt 1 ]; then
         # Create a temporary copy of the file, and overwrite the original file with the non-hard-linked copy
-        local tmp_file=$(mktemp)
+        local tmp_file
+        tmp_file=$(mktemp)
         cp -dp "$file" "$tmp_file" && mv "$tmp_file" "$file"
     fi
 
@@ -478,7 +494,8 @@ generate_system_lib_paths() {
   # - This will be used to set the RPATH for all binaries and libraries to an absolute or relative path.
   # This list is generated by:
   # - Extracting the path to each library, relative to $BUNDELF_CODE_PATH; add leading '/' if missing.
-  local BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
+  local BUNDELF_CODE_PATH_REGEX
+  BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
 
   cat "$@" | \
     grep -E '\.so(\.[0-9]+)*$' | \
@@ -516,7 +533,8 @@ patch_binaries_and_libs_rpath() {
   echo "BUNDELF_CODE_PATH: $BUNDELF_CODE_PATH" >>$TMP/patchelf.log
   echo "RPATH template: ${rpath_template@Q}" >>$TMP/patchelf.log
 
-  local BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
+  local BUNDELF_CODE_PATH_REGEX
+  BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
 
   while IFS= read -r lib
   do
@@ -535,14 +553,16 @@ patch_binaries_and_libs_rpath() {
       # To prevent this, we un-hardlink any hardlinked files before we patch them.
       replace_link_new "$lib"
 
-      p=$(dirname "$lib" | sed -r "s|^$BUNDELF_CODE_PATH_REGEX[/]+||; s|[^/]+|..|g")
+      p=$(dirname "$lib" | sed -r "s|^${BUNDELF_CODE_PATH_REGEX}[/]+||; s|[^/]+|..|g")
       # rpath="\$ORIGIN/$p/lib:\$ORIGIN/$p/usr/lib:\$ORIGIN/$p/usr/lib/xtables"
       rpath="$(echo "$rpath_template" | sed "s|\$ORIGIN|\$ORIGIN${p:+/$p}|g")"
 
       # Add node as a needed library to '.node' files, to avoid misleading ldd errors in verify()
       if [ -n "$BUNDELF_NODE_PATH" ] && echo "$lib" | grep -qE "\.node$"; then
-        local NODE_DIR=$(dirname $BUNDELF_NODE_PATH)
-        local NODE_BASENAME=$(basename $BUNDELF_NODE_PATH)
+        local NODE_DIR
+        NODE_DIR=$(dirname $BUNDELF_NODE_PATH)
+        local NODE_BASENAME
+        NODE_BASENAME=$(basename $BUNDELF_NODE_PATH)
 
         # Augment rpath with relative path to the NODE_DIR
         rpath="$rpath:\$ORIGIN/${p:+$p}$NODE_DIR"
@@ -575,7 +595,7 @@ copy_and_scan_for_dynamics() {
 
     tar cv "$q" 2>/dev/null | tar x -C "$BUNDELF_CODE_PATH/"
 
-    find "$q" -type f -print0 | xargs -0 -P $(nproc) -I '{}' hexdump -n 4 -e '4/1 "%2x" " {}\n"' {} | sed '/^7f454c46/!d; s/^7f454c46 //' | xargs -P $(nproc) file | grep "$DYNAMICALLY_LINKED"
+    find "$q" -type f -print0 | xargs -0 -P "$(nproc)" -I '{}' hexdump -n 4 -e '4/1 "%2x" " {}\n"' {} | sed '/^7f454c46/!d; s/^7f454c46 //' | xargs -P "$(nproc)" file | grep "$DYNAMICALLY_LINKED"
   done
 }
 
@@ -681,7 +701,7 @@ all() {
   # Copy LD and create convenience symlink to ld
   mkdir -p "$BUNDELF_CODE_PATH$(dirname "$LD_PATH")"
   cp "$LD_PATH" "$BUNDELF_CODE_PATH$(dirname "$LD_PATH")/"
-  ln -sf $(echo "$LD_PATH" | sed -r 's|^/lib/|./|') "$BUNDELF_CODE_PATH/lib/ld"
+  ln -sf "$(echo "$LD_PATH" | sed -r 's|^/lib/|./|')" "$BUNDELF_CODE_PATH/lib/ld"
 }
 
 # Run with --verify from within any distribution, to check that all dynamic library dependencies
