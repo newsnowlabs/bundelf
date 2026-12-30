@@ -492,11 +492,12 @@ copy_and_scan_for_dynamics() {
 }
 
 get_dynamics_interpretable() {
-  grep interpreter "$@" | cut -d':' -f1 | sed -r "s!^!$BUNDELF_CODE_PATH!"
+  # Match the description from 'file', not a filename such as Python's '_interpreters.*.so'
+  grep ', interpreter ' "$@" | cut -d':' -f1 | sed -r "s!^!$BUNDELF_CODE_PATH!"
 }
 
 get_dynamics_noninterpretable() {
-  grep -v interpreter "$@" | cut -d':' -f1 | sed -r "s!^!$BUNDELF_CODE_PATH!"
+  grep -v ', interpreter ' "$@" | cut -d':' -f1 | sed -r "s!^!$BUNDELF_CODE_PATH!"
 }
 
 write_digest() {

@@ -24,7 +24,8 @@ tests/
 │   ├── 02-simple-bash.sh              # A shell
 │   ├── 03-simple-curl.sh              # A client with TLS libraries
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
-│   └── 05-simple-imagemagick.sh       # A binary with many libraries
+│   ├── 05-simple-imagemagick.sh       # A binary with many libraries
+│   └── 06-simple-python3.sh           # Standard library with extension modules
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -43,6 +44,7 @@ tests/
 - Each binary is in the expected place: in `bin/` if `BUNDELF_MERGE_BINDIRS` is set, and otherwise at its original path.
 - Each binary runs, and its output is as expected, in containers of both distributions.
 - The bundle runs from a read-only mount.
+- Python loads extension modules from the bundle.
 
 ## What the tests do not cover
 
