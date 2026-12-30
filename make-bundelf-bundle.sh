@@ -361,11 +361,17 @@ replace_link() {
     return 0
 }
 
-patch_binaries_interpreter() {
-  # For all ELF binaries, set the interpreter to our own.
-  while IFS= read -r bin
+patch_interpreters() {
+  # For all ELF files that have an interpreter, set the interpreter to our own. A few libraries have one, e.g. /usr/lib/libcap.so.2.
+  #
+  # Set it only once for each file, although several paths can lead to one file: patchelf 0.18.0 corrupts some executables,
+  # such as Alpine's node, if the interpreter is set twice after the RPATH.
+  local interpreter
+
+  while IFS= read -r file
   do
-    patch_binary "$bin" || exit 1
+    interpreter=$(patchelf --print-interpreter "$file" 2>/dev/null) || continue
+    [ "$interpreter" = "$BUNDELF_EXEC_PATH$LD_PATH" ] || patch_binary "$file" || exit 1
   done < <(sort -u "$@")
 }
 
@@ -465,10 +471,6 @@ patch_binaries_and_libs_rpath() {
     patchelf --force-rpath --set-rpath \
       "$rpath" \
       "$lib" >>$TMP/patchelf.log 2>&1 || exit 1
-
-    # Fail silently if patchelf fails to set the interpreter: this is a catch-all for libraries like /usr/lib/libcap.so.2
-    # which strangely have an interpreter set.
-    patch_binary "$lib"
 
   done < <(sort -u "$@")
 }
@@ -573,15 +575,17 @@ all() {
   # paths (newly copied + pre-existing) to 'libs-copied-final', for use by patch_binaries_and_libs_rpath.
   copy_libs "$TMP/libs" >"$TMP/libs-copied-final"
 
-  # Patch interpreter on all ELF binaries in 'bins-copied'
-  patch_binaries_interpreter "$TMP/bins-copied"
-
   # Generate non-unique list of system library paths:
   generate_system_lib_paths "$TMP/libs-copied-final" >>"$TMP/system-lib-paths"
   generate_extra_system_lib_paths "${_extra_syslibpaths[@]}" >>"$TMP/system-lib-paths"
 
   # Patch RPATH on all binaries in 'bins-copied' and libs in 'libs-copied-final'
   patch_binaries_and_libs_rpath "$TMP/bins-copied" "$TMP/libs-copied-final"
+
+  # Patch the interpreters of the same files, and stop on any failure.
+  # The RPATH must be set first: patchelf (seen with 0.17.2 and 0.18.0) corrupts non-PIE executables if the
+  # RPATH is set after the interpreter, because it extends a segment over the one that follows it in memory.
+  patch_interpreters "$TMP/bins-copied" "$TMP/libs-copied-final"
 
   # Write a summary of binaries and libraries to BUNDELF_CODE_PATH
   write_digest
