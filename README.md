@@ -1,15 +1,17 @@
-# BundELF - all the benefits of statically-compiled binaries, without the faff
+# BundELF - all the benefits of statically-linked binaries, without the faff
 
 ## What is BundELF?
 
-BundELF (pron. 'Bundle-f') is a Linux ELF dynamically-linked binary executable patcher and bundler. It creates distribution-independent executable package bundles, for any tool, utility, or application. Its bundled packages, consisting of patched binaries and dynamic libraries, provide much the same benefits as statically-compiled binaries but without the recompilation faff.
+BundELF (pron. 'Bundle-f') is a Linux ELF dynamically-linked binary executable patcher and bundler. It creates distribution-independent executable package bundles, for any tool, utility, or application. Its bundled packages, consisting of patched binaries and dynamic libraries, provide much the same benefits as statically-linked binaries but without the recompilation faff.
 
-Compared to statically-compiled binaries, BundELF-generated binaries make a much simpler and more generalised alternative, because statically-compiled binaries:
+Compared to statically-linked binaries, BundELF-generated binaries make a much simpler and more generalised alternative, because statically-linked binaries:
 1. are not always (or even often) readily available;
 2. can be hard and costly to compile manually;
 3. cannot be generated for certain applications and tools which inherently rely on being able to load dynamic libaries.
 
-By contrast, BundELF can patch and bundle _any_ pre-existing ELF binary -- tool, utility or application -- along with its dynamic (shared or non-shared) library dependencies, for relocation to (and execution from) any chosen filesystem location, making them completely portable and independent of the sourde distribution, much like statically-compiled binaries.
+BundELF can patch and bundle _any_ existing ELF binary, together with its dynamic library dependencies. The binary can be a tool, a utility or an application. With relative library paths, you can copy the bundle to any filesystem location. The bundle is independent of the source distribution.
+
+You can also use containers or namespaces to isolate binaries that have different or conflicting library dependencies. A BundELF bundle does not need a container or a namespace. Thus you can run a bundle inside an existing container.
 
 ## Why use BundELF?
 
@@ -69,9 +71,13 @@ N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provi
 ## Examples
 
 ```
-BUNDELF_BINARIES="node busybox curl bash git /usr/libexec/git-core/git /usr/libexec/git-core/" \
-BUNDELF_CODE_PATH="/opt/bundelf/myappbundle" \
-make-bundelf-bundle.sh --bundle
+# Run this in the directory that contains make-bundelf-bundle.sh
+docker run --rm -it -v "$PWD:/bundelf:ro" alpine
+
+# Run these in the container
+apk add nodejs busybox bash git curl file patchelf
+export BUNDELF_BINARIES="node busybox curl bash git /usr/libexec/git-core/git /usr/libexec/git-core/" BUNDELF_CODE_PATH="/opt/bundelf/myappbundle"
+/bundelf/make-bundelf-bundle.sh --bundle
 ```
 
 ## See also

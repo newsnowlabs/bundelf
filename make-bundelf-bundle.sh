@@ -5,6 +5,7 @@
 #
 # Licence: Apache 2.0
 # Authors: Struan Bartlett, NewsNow Labs, NewsNow Publishing Ltd
+# Copyright: (c) authors 2025-2026
 # Version: 1.1.9
 # Git: https://github.com/newsnowlabs/bundelf
 
