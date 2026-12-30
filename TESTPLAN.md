@@ -26,6 +26,7 @@ tests/
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
 │   ├── 05-simple-imagemagick.sh       # A binary with many libraries
 │   ├── 06-simple-python3.sh           # Standard library with extension modules
+│   ├── 07-simple-git.sh               # Helper binaries that are not on the PATH
 │   ├── 08-globs-and-exec-path.sh      # Globs, multi-line values and a separate exec path
 │   └── 09-verify-detects-faults.sh    # Faults that --verify must report
 └── run-tests.sh                       # Main test runner
@@ -49,6 +50,7 @@ tests/
 - Python loads extension modules from the bundle.
 - A bundle runs from a `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
 - `--verify` reports a missing dynamic linker, library or symbol version.
+- git starts a helper binary that is not on the PATH.
 
 ## What the tests do not cover
 
