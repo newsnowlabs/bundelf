@@ -28,7 +28,8 @@ tests/
 │   ├── 06-simple-python3.sh           # Standard library with extension modules
 │   ├── 07-simple-git.sh               # Helper binaries that are not on the PATH
 │   ├── 08-globs-and-exec-path.sh      # Globs, multi-line values and a separate exec path
-│   └── 09-verify-detects-faults.sh    # Faults that --verify must report
+│   ├── 09-verify-detects-faults.sh    # Faults that --verify must report
+│   └── 10-patch-errors.sh             # Errors when a file cannot be patched
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -51,6 +52,7 @@ tests/
 - A bundle runs from a `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
 - `--verify` reports a missing dynamic linker, library or symbol version.
 - git starts a helper binary that is not on the PATH.
+- The script stops, and names the file, if patchelf cannot patch it.
 
 ## What the tests do not cover
 
