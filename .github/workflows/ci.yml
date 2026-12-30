@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, because the tests use the current Alpine and Debian packages
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    name: List the tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: List the integration tests
+        id: list
+        run: |
+          tests=$(cd tests/integration && printf '%s\n' *.sh | jq -R '.[:-3]' | jq -cs .)
+          echo "tests=$tests" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    name: ${{ matrix.test }} (${{ matrix.platform.arch }})
+    needs: list
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+        test: ${{ fromJSON(needs.list.outputs.tests) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the test
+        run: tests/run-tests.sh --arch=${{ matrix.platform.arch }} --test=${{ matrix.test }}.sh
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.test }}-${{ matrix.platform.arch }}
+          path: tests/test-results/
