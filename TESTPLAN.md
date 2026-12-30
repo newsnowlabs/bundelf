@@ -25,7 +25,8 @@ tests/
 │   ├── 03-simple-curl.sh              # A client with TLS libraries
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
 │   ├── 05-simple-imagemagick.sh       # A binary with many libraries
-│   └── 06-simple-python3.sh           # Standard library with extension modules
+│   ├── 06-simple-python3.sh           # Standard library with extension modules
+│   └── 08-globs-and-exec-path.sh      # Globs, multi-line values and a separate exec path
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -45,11 +46,11 @@ tests/
 - Each binary runs, and its output is as expected, in containers of both distributions.
 - The bundle runs from a read-only mount.
 - Python loads extension modules from the bundle.
+- A bundle runs from a `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
 
 ## What the tests do not cover
 
 - Links: in relative mode, a link to a file in another directory is replaced with a copy.
-- A `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
 - File access at run time: no library is opened from outside the bundle, e.g. as shown by strace.
 - Paths that contain spaces or non-ASCII characters.
 - Node applications with native modules, and `BUNDELF_NODE_PATH`.
