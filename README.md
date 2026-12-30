@@ -59,7 +59,7 @@ BundELF is controlled through the following environment variables:
 - `BUNDELF_BINARIES` - [optional] list of specific binaries to be scanned and copied e.g. `"busybox ip bash /path/to/myapp"`
 - `BUNDELF_DYNAMIC_PATHS` - [optional] list optional additional paths (e.g. Node application trees) to be scanned and copied e.g. `/usr/src/myapp`
 - `BUNDELF_EXTRA_LIBS` - [optional] list extra library paths to be scanned and copied (e.g. `/usr/lib/xtables /usr/libexec/coreutils /usr/lib/qemu/*.so`)
-= `BUNDELF_MERGE_BINDIRS` - [optional] set to non-empty, makes specified binaries be copied to `$BUNDELF_CODE_PATH/bin`
+- `BUNDELF_MERGE_BINDIRS` - [optional] set to non-empty, makes specified binaries be copied to `$BUNDELF_CODE_PATH/bin`. For the limitations, see [Merged binary directories](#merged-binary-directories).
 - `BUNDELF_LIBPATH_TYPE` - [optional] set to `absolute` or `relative` (the default) to determine how ELF RPATHs are calculated
 - `BUNDELF_NODE_PATH` - [optional] path to the node binary, if required to ensure ldd can resolve all library paths in `.node` files
 - `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` - [optional] list of extra system library paths to be added to the RPATH
@@ -67,6 +67,33 @@ BundELF is controlled through the following environment variables:
 N.B. `BUNDELF_BINARIES`, `BUNDELF_DYNAMIC_PATHS`, `BUNDELF_EXTRA_LIBS` and `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` are lists, separated by spaces or newlines. An item can be a pattern, such as `/usr/lib/qemu/*.so`. Use a full path in a pattern. BundELF does not search the `PATH` for a pattern such as `bash*`.
 
 N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided.
+
+### Merged binary directories
+
+By default, a bundle keeps the original path of each file. For example, BundELF copies `/usr/bin/git` to `$BUNDELF_CODE_PATH/usr/bin/git`.
+
+If `BUNDELF_MERGE_BINDIRS` is set, BundELF copies each binary in `BUNDELF_BINARIES` to `$BUNDELF_CODE_PATH/bin`, and puts nothing at its original path. Files from `BUNDELF_DYNAMIC_PATHS` and `BUNDELF_EXTRA_LIBS` still keep their original paths. As a result:
+
+- A symlink to the original path of a merged binary is broken in the bundle, and the verification step fails. For example, on Alpine, `/usr/libexec/git-core/git-help` is a symlink to `../../bin/git`. Thus you cannot use `BUNDELF_BINARIES="git"` with `BUNDELF_DYNAMIC_PATHS="/usr/libexec/git-core"`.
+- If two binaries have the same filename, the bundle contains only the last one.
+
+If your application needs the original paths, do not set `BUNDELF_MERGE_BINDIRS`. Otherwise, set up the binaries and symlinks manually:
+
+1. List each necessary binary in `BUNDELF_BINARIES`.
+2. Remove the directory that contains the symlinks from `BUNDELF_DYNAMIC_PATHS`.
+3. After you make the bundle, make the necessary symlinks in `$BUNDELF_CODE_PATH/bin`.
+4. If the application looks for its helper programs in a fixed directory, configure it to use the merged directory.
+
+For example, for git on Alpine:
+
+```
+export BUNDELF_BINARIES="git /usr/libexec/git-core/git-remote-http" BUNDELF_CODE_PATH="/opt/bundelf/git" BUNDELF_MERGE_BINDIRS=1
+make-bundelf-bundle.sh --bundle
+ln -s git-remote-http $BUNDELF_CODE_PATH/bin/git-remote-https
+
+# When you run git from the bundle
+GIT_EXEC_PATH=/opt/bundelf/git/bin /opt/bundelf/git/bin/git clone https://...
+```
 
 ## Examples
 

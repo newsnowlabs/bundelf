@@ -26,6 +26,7 @@ tests/
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
 │   ├── 05-simple-imagemagick.sh       # A binary with many libraries
 │   ├── 06-simple-python3.sh           # Standard library with extension modules
+│   ├── 07-simple-git.sh               # Helper binaries that are not on the PATH
 │   ├── 08-globs.sh                    # Globs and multi-line values
 │   └── 09-verify-detects-faults.sh    # Faults that --verify must report
 └── run-tests.sh                       # Main test runner
@@ -52,6 +53,7 @@ tests/
 - `--verify` reports a missing or damaged dynamic linker, a missing symbol version, an unsupported relocation on musl, a missing library that a program needs, and a library outside the bundle.
 - `--verify` gives only a warning if a library that no program needs cannot be loaded.
 - A library for another processor architecture is copied unchanged, with a message.
+- git starts a helper binary that is not on the PATH.
 
 ## What the tests do not cover
 
