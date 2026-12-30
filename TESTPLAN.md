@@ -25,7 +25,8 @@ tests/
 │   ├── 03-simple-curl.sh              # A client with TLS libraries
 │   ├── 04-simple-wget.sh              # A second client with TLS libraries
 │   ├── 05-simple-imagemagick.sh       # A binary with many libraries
-│   └── 06-simple-python3.sh           # Standard library with extension modules
+│   ├── 06-simple-python3.sh           # Standard library with extension modules
+│   └── 08-globs.sh                    # Globs and multi-line values
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -45,6 +46,7 @@ tests/
 - Each binary runs, and its output is as expected, in containers of both distributions.
 - The bundle runs from a read-only mount.
 - Python loads extension modules from the bundle.
+- Globs and multi-line values in the input variables are expanded.
 
 ## What the tests do not cover
 

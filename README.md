@@ -62,6 +62,8 @@ BundELF is controlled through the following environment variables:
 - `BUNDELF_NODE_PATH` - [optional] path to the node binary, if required to ensure ldd can resolve all library paths in `.node` files
 - `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` - [optional] list of extra system library paths to be added to the RPATH
 
+N.B. `BUNDELF_BINARIES`, `BUNDELF_DYNAMIC_PATHS`, `BUNDELF_EXTRA_LIBS` and `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` are lists, separated by spaces or newlines. An item can be a pattern, such as `/usr/lib/qemu/*.so`. Use a full path in a pattern. BundELF does not search the `PATH` for a pattern such as `bash*`.
+
 N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided.
 
 ## Examples

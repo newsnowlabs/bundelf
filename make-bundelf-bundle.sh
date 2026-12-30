@@ -544,11 +544,14 @@ init() {
 }
 
 all() {
-  # Split space-separated env vars into arrays for correct multi-value handling
-  read -ra _bins              <<< "$BUNDELF_BINARIES"
-  read -ra _dynpaths          <<< "$BUNDELF_DYNAMIC_PATHS"
-  read -ra _extra_libs        <<< "$BUNDELF_EXTRA_LIBS"
-  read -ra _extra_syslibpaths <<< "$BUNDELF_EXTRA_SYSTEM_LIB_PATHS"
+  # Split whitespace-separated env vars into arrays, and expand globs (e.g. /usr/lib/qemu/*.so).
+  # shellcheck disable=SC2206 # Word splitting and glob expansion are intended
+  {
+    _bins=($BUNDELF_BINARIES)
+    _dynpaths=($BUNDELF_DYNAMIC_PATHS)
+    _extra_libs=($BUNDELF_EXTRA_LIBS)
+    _extra_syslibpaths=($BUNDELF_EXTRA_SYSTEM_LIB_PATHS)
+  }
 
   # Copy elf binaries to BUNDELF_CODE_PATH and generate 'bins-copied' list of ELF binaries
   copy_binaries "${_bins[@]}" >>"$TMP/bins-copied"
