@@ -40,7 +40,7 @@
 # - BUNDELF_EXTRA_LIBS - list extra libraries to be scanned and copied
 # - BUNDELF_CODE_PATH - path where binaries and libraries will be copied to
 # - BUNDELF_EXEC_PATH - path where binaries and libraries will be executed from
-# = BUNDELF_MERGE_BINDIRS - non-empty if all specified binaries should be copied to $BUNDELF_CODE_PATH/bin
+# - BUNDELF_MERGE_BINDIRS - non-empty if all specified binaries should be copied to $BUNDELF_CODE_PATH/bin
 # - BUNDELF_LIBPATH_TYPE - whether to use absolute or relative paths (the default) for RPATH
 # - BUNDELF_NODE_PATH - [optional] path to the node binary, if required to ensure ldd can resolve all library paths in .node files
 # - BUNDELF_EXTRA_SYSTEM_LIB_PATHS - [optional] list of extra system library paths to be added to the RPATH
@@ -258,7 +258,7 @@ _verify_library_resolution() {
 verify() {
   local final_status=0
 
-  # Deduce BUNDELF_CODE_PATH from this script's execution path, when needed (useful when called with --verify within an alternative environment).
+  # Deduce BUNDELF_CODE_PATH from this script's execution path, when needed.
   [ -z "$BUNDELF_CODE_PATH" ] && BUNDELF_CODE_PATH=$(realpath "$(dirname "$0")/..")
 
   # Fast verifications
@@ -274,7 +274,7 @@ verify() {
 }
 
 copy_binaries() {
-  # Copy any binaries we require to the install location, outputing their new paths.
+  # Copy any binaries we require to the install location, outputting their new paths.
 
   if [ -n "$BUNDELF_MERGE_BINDIRS" ]; then
     mkdir -p "$BUNDELF_CODE_PATH/bin"
@@ -315,7 +315,7 @@ scan_extra_libs() {
 find_lib_deps() {
   # Use ldd to find library dependencies. The sed regex requires the resolved path to start with '/'
   # to exclude ldd's "not found" output (e.g. "libfoo.so => not found") which would otherwise
-  # cause the word "not" to be captured as a path by the non-greedy match.
+  # cause the word "not" to be captured as a path.
   cat "$@" | sort -u | xargs -P "$(nproc)" -I '{}' ldd '{}' 2>/dev/null | sed -nr 's/^\s*(.*)=>\s*(\/[^ ]*)\s.*$/\2/p' | sort -u
 }
 
@@ -333,7 +333,7 @@ copy_libs() {
   grep -v "^$BUNDELF_CODE_PATH_REGEX" "$@" | sort -u | while IFS= read -r file
   do
     # Copy $file; and if $file is a symlink, also copy its target.
-    # This could  result in duplicate copy operations if multiple symlinks point to the same target,
+    # This could result in duplicate copy operations if multiple symlinks point to the same target,
     # but has the advantage of simplicity.
     # N.B. We use mkdir -p + cp rather than cp --parents, to avoid failures on usrmerge systems
     # where /lib is a symlink to usr/lib: cp -a --parents would copy /lib as a symlink, and
@@ -376,7 +376,7 @@ patch_binary() {
 # Function to replace links with direct copies when using relative RPATHs.
 # Only replaces links when source and target are in different directories,
 # and thus need different RPATHs.
-replace_link_new() {
+replace_link() {
   local file="$1"
   local tmp_file
 
@@ -435,35 +435,6 @@ replace_link_new() {
   return 0
 }
 
-# Function to replace links with direct copies when using relative RPATHs.
-# Deprecated in 1.1.5: superseded by replace_link_new, which preserves same-directory symlinks.
-replace_link() {
-    local file="$1"
-    local tmp_file
-
-    [ "$BUNDELF_LIBPATH_TYPE" = "relative" ] || return 0
-
-    # Handle symlinks
-    if [ -L "$file" ]; then
-        tmp_file=$(mktemp)
-        cp -L "$file" "$tmp_file" && mv "$tmp_file" "$file"
-        return 0
-    fi
-
-    # Handle hard links
-    # If the link count is greater than 1, the file is a hard link
-    local link_count
-    link_count=$(stat -c %h "$file")
-    if [ "$link_count" -gt 1 ]; then
-        # Create a temporary copy of the file, and overwrite the original file with the non-hard-linked copy
-        local tmp_file
-        tmp_file=$(mktemp)
-        cp -dp "$file" "$tmp_file" && mv "$tmp_file" "$file"
-    fi
-
-    return 0
-}
-
 patch_interpreters() {
   # For all ELF files that have an interpreter, set the interpreter to our own. A few libraries have one, e.g. /usr/lib/libcap.so.2.
   #
@@ -520,7 +491,7 @@ generate_unique_rpath() {
 }
 
 patch_binaries_and_libs_rpath() {
-  # For all ELF libs, set the RPATH to our own, and force RPATH use.
+  # For all ELF binaries and libs, set the RPATH to our own, and force RPATH use.
   local p
   local rpath
   local rpath_template
@@ -552,7 +523,7 @@ patch_binaries_and_libs_rpath() {
     else
       # If $lib is linked in different parts of the file hierarchy, then setting a relative RPATH on one file would break the correct RPATH set on another.
       # To prevent this, we un-hardlink any hardlinked files before we patch them.
-      replace_link_new "$lib"
+      replace_link "$lib"
 
       p=$(dirname "$lib" | sed -r "s|^${BUNDELF_CODE_PATH_REGEX}[/]+||; s|[^/]+|..|g")
       # rpath="\$ORIGIN/$p/lib:\$ORIGIN/$p/usr/lib:\$ORIGIN/$p/usr/lib/xtables"
@@ -584,14 +555,14 @@ patch_binaries_and_libs_rpath() {
 
 copy_and_scan_for_dynamics() {
   # Find all ELF files that are dynamically linked.
-  # - This should includes all Theia .node files and spawn-helper, but not statically-linked binaries like 'rg'
+  # - This should include all Theia .node files and spawn-helper, but not statically-linked binaries like 'rg'
   # - The only way to tell if a file is an ELF binary (or library) is to check the first 4 bytes for the magic byte sequence.
 
   mkdir -p "$BUNDELF_CODE_PATH"
 
   for q in "$@"
   do
-    # Skip non-existent paths
+    # Skip anything that is not a directory
     [ -d "$q" ] || continue
 
     tar cv "$q" 2>/dev/null | tar x -C "$BUNDELF_CODE_PATH/"
@@ -666,7 +637,7 @@ all() {
   # Iteratively find all library dependencies of libraries in 'libs', until no new libraries are found
   while true
   do
-    # Find library dependencies of libraries in 'libs'; write to 'libs-new'
+    # Find library dependencies of libraries in 'libs'; append to 'libs-deps'
     find_lib_deps "$TMP/libs" >>"$TMP/libs-deps"
 
     sort -u "$TMP/libs" "$TMP/libs-deps" >"$TMP/libs-new"
@@ -705,11 +676,11 @@ all() {
   ln -sf "$(echo "$LD_PATH" | sed -r 's|^/lib/|./|')" "$BUNDELF_CODE_PATH/lib/ld"
 }
 
-# Run with --verify from within any distribution, to check that all dynamic library dependencies
-# are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
+# Run with --verify in the distribution that made the bundle, and with the bundle at the path where it was made, to check
+# that all dynamic library dependencies are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
 if [ "$1" = "--verify" ]; then
   # Check the full list for any library dependencies being inadvertently resolved outside the install location.
-  # Returns true if OK, false on any problems.
+  # Exits 0 if OK, 1 on any problems.
   init || exit 1
   verify
 elif [ "$1" = "--bundle" ]; then
