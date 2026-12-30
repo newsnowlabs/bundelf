@@ -28,7 +28,8 @@ tests/
 │   ├── 06-simple-python3.sh           # Standard library with extension modules
 │   ├── 07-simple-git.sh               # Helper binaries that are not on the PATH
 │   ├── 08-globs.sh                    # Globs and multi-line values
-│   └── 09-verify-detects-faults.sh    # Faults that --verify must report
+│   ├── 09-verify-detects-faults.sh    # Faults that --verify must report
+│   └── 10-patch-errors.sh             # Errors when a file cannot be patched
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -54,6 +55,7 @@ tests/
 - `--verify` gives only a warning if a library that no program needs cannot be loaded.
 - A library for another processor architecture is copied unchanged, with a message.
 - git starts a helper binary that is not on the PATH.
+- The script stops, and names the file, if patchelf cannot patch it.
 
 ## What the tests do not cover
 

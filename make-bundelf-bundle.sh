@@ -362,15 +362,26 @@ copy_libs() {
   grep "^$BUNDELF_CODE_PATH_REGEX" "$@" | sort -u
 }
 
+# Run patchelf, whose last argument must be the file to patch, and log the command and its output.
+run_patchelf() {
+  local output status
+
+  echo "patchelf ${*@Q}" >>"$TMP/patchelf.log"
+  output=$(patchelf "$@" 2>&1)
+  status=$?
+  [ -n "$output" ] && echo "$output" >>"$TMP/patchelf.log"
+
+  if [ "$status" -ne 0 ]; then
+    echo "ERROR: Cannot patch '${*: -1}': patchelf exit status $status: $output"
+    echo "- command: patchelf ${*@Q}"
+    echo "- file type: $(file -b "${*: -1}")"
+  fi >&2
+
+  return $status
+}
+
 patch_binary() {
-  local bin="$1"
-
-  if patchelf --set-interpreter "$BUNDELF_EXEC_PATH$LD_PATH" "$bin" 2>/dev/null; then
-    echo patchelf --set-interpreter "$BUNDELF_EXEC_PATH$LD_PATH" "$bin" >>$TMP/patchelf.log
-    return 0
-  fi
-
-  return 1
+  run_patchelf --set-interpreter "$BUNDELF_EXEC_PATH$LD_PATH" "$1"
 }
 
 # Function to replace links with direct copies when using relative RPATHs.
@@ -516,8 +527,7 @@ patch_binaries_and_libs_rpath() {
 
       # Add node as a needed library to '.node' files, to avoid misleading ldd errors in verify()
       if [ -n "$BUNDELF_NODE_PATH" ] && echo "$lib" | grep -qE "\.node$"; then
-        echo patchelf --add-needed "$BUNDELF_CODE_PATH$BUNDELF_NODE_PATH" $lib >>$TMP/patchelf.log
-        patchelf --add-needed "$BUNDELF_CODE_PATH$BUNDELF_NODE_PATH" $lib >>$TMP/patchelf.log 2>&1 || exit 1
+        run_patchelf --add-needed "$BUNDELF_CODE_PATH$BUNDELF_NODE_PATH" $lib || exit 1
       fi
 
     else
@@ -540,16 +550,11 @@ patch_binaries_and_libs_rpath() {
         rpath="$rpath:\$ORIGIN/${p:+$p}$NODE_DIR"
 
         # Add a needed dynamic library dependency for NODE_BASENAME (will be searched for within the augmented rpath)
-        echo patchelf --add-needed "$NODE_BASENAME" "$lib" >>$TMP/patchelf.log
-        patchelf --add-needed "$NODE_BASENAME" "$lib" >>$TMP/patchelf.log 2>&1 || exit 1
+        run_patchelf --add-needed "$NODE_BASENAME" "$lib" || exit 1
       fi
     fi
 
-    echo patchelf --force-rpath --set-rpath "${rpath@Q}" "$lib" >>$TMP/patchelf.log
-    patchelf --force-rpath --set-rpath \
-      "$rpath" \
-      "$lib" >>$TMP/patchelf.log 2>&1 || exit 1
-
+    run_patchelf --force-rpath --set-rpath "$rpath" "$lib" || exit 1
   done < <(sort -u "$@")
 }
 
