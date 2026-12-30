@@ -31,6 +31,17 @@ jobs:
           tests=$(cd tests/integration && printf '%s\n' *.sh | jq -R '.[:-3]' | jq -cs .)
           echo "tests=$tests" | tee -a "$GITHUB_OUTPUT"
 
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check make-bundelf-bundle.sh
+        run: |
+          shellcheck --version
+          shellcheck -S warning make-bundelf-bundle.sh
+
   test:
     name: ${{ matrix.test }} (${{ matrix.platform.arch }})
     needs: list
