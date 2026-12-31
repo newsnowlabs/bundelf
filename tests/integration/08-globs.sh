@@ -34,6 +34,8 @@ case "${TEST_PHASE:-build}" in
 
         record_binary_path "$PRIMARY_BIN"
         log_versions bash
+        # The libraries above are copies of one library
+        PERMITTED_COPIES="usr/lib/(globbed|second-line)/.*|.*/$(basename "$(realpath "$lib")")"
         make_bundle || exit 1
         ;;
 

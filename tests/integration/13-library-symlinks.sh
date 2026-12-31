@@ -113,6 +113,12 @@ case "${TEST_PHASE:-build}" in
         log_versions file
         export BUNDELF_BINARIES="file /usr/src/listed/clash" BUNDELF_EXTRA_LIBS="$extra/chain.so"
         export BUNDELF_DYNAMIC_PATHS="$app/bin $app $plugins /usr/src/current /usr/src/user /usr/src/latest/sub /usr/src/v1 /usr/src/latest $two /usr/src/same"
+        # The files above are copies of a few programs and libraries, and each must stay at its path
+        PERMITTED_COPIES='(usr/)?bin/file|usr/src/(app|two/bin)/prog|usr/src/(latest|v1)/sub/tool|usr/src/user/(tool|clash)|usr/src/same/many[12]'
+        PERMITTED_COPIES+='|.*/libmagic.so.1|usr/lib/extra/chain.so.1.0|usr/src/app/plugin.so|usr/src/user/lib.so'
+        PERMITTED_COPIES+='|usr/src/plugins/x/y/plugin.so'
+        # A library that a symlink in another directory leads to needs a copy there, if RPATHs are relative
+        [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] || PERMITTED_COPIES+='|usr/src/plugins/plugin.so'
         make_bundle || exit 1
         assert "the library of the build system is unchanged" "[ \"$checksum\" = \"$(sha256sum /usr/src/host/lib.so)\" ]"
         assert "message names a program that is included" "grep \"Including '/usr/src/tools/tool' in the bundle, because the symlink '/usr/src/user/tool'\" /tmp/make-bundle.log >/dev/null"

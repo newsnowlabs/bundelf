@@ -95,7 +95,8 @@ case "${TEST_PHASE:-build}" in
             assert "error names a file that is missing behind a symlink in '$path'" "[ $status -ne 0 ] && grep \"ERROR: Cannot copy '/usr/src/versions/current/plugins/data'\" <<< ${output@Q} >/dev/null"
         done
         rm -rf "$BUNDELF_CODE_PATH"
-        BUNDELF_BINARIES="/usr/src/versions/v1/bin/tool" BUNDELF_DYNAMIC_PATHS="/usr/src/versions" make_bundle || exit 1
+        # With merged directories, the program is also in /bin
+        BUNDELF_BINARIES="/usr/src/versions/v1/bin/tool" BUNDELF_DYNAMIC_PATHS="/usr/src/versions" PERMITTED_COPIES="bin/tool|usr/src/versions/v1/bin/tool" make_bundle || exit 1
 
         # A directory that tar and find cannot read completely
         mkdir "$fake/find"

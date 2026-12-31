@@ -34,6 +34,8 @@ case "${TEST_PHASE:-build}" in
         log_versions bash
         export BUNDELF_BINARIES="bash"
         export BUNDELF_EXTRA_LIBS="/usr/lib/bundelf-test"
+        # The plugin is a copy of a library
+        PERMITTED_COPIES="usr/lib/bundelf-test/plugin.so|.*/$(basename "$(realpath "$lib")")"
         make_bundle || exit 1
 
         assert "library for another architecture is skipped" "grep \"SKIPPED: '.*/foreign.so'\" /tmp/make-bundle.log >/dev/null"

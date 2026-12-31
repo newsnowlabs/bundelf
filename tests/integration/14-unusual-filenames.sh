@@ -27,6 +27,8 @@ case "${TEST_PHASE:-build}" in
         cp -L "$(ldd "$(command -v file)" | awk '$1 == "libmagic.so.1" { print $3 }')" "$app/libmagic.so.1"
 
         log_versions file
+        # The programs with unusual names are copies of one program
+        PERMITTED_COPIES='usr/src/names/my app/(my file|100%s)|(usr/src|bin)/dotted|words/dynamically linked/prog.o'
         export BUNDELF_DYNAMIC_PATHS="/usr/src/names"
         make_bundle || exit 1
 

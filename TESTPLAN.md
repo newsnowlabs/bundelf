@@ -55,6 +55,7 @@ tests/
 - The script makes the bundle, and its own verification passes.
 - Each binary is in the expected place: in `bin/` if `BUNDELF_MERGE_BINDIRS` is set, and otherwise at its original path.
 - Each binary runs, and its output is as expected, in containers of both distributions.
+- The bundle does not contain an unnecessary copy of a program or library. A test lists the copies that are necessary, or that the application itself contains, in `PERMITTED_COPIES`.
 - The bundle runs from a read-only mount.
 - Python loads extension modules from the bundle.
 - Globs and multi-line values in the input variables are expanded.

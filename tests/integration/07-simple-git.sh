@@ -41,7 +41,20 @@ case "${TEST_PHASE:-build}" in
         echo "Creating $PRIMARY_BIN bundle in $BUNDELF_CODE_PATH..."
         record_binary_path "$PRIMARY_BIN"
         log_versions git
+        # Debian's git package contains two copies of git
+        PERMITTED_COPIES='(usr/)?bin/git|usr/lib/git-core/git'
         make_bundle || exit 1
+
+        # The check of the bundle's files must find a symlink that has become a copy
+        helpers="$BUNDELF_CODE_PATH$(git --exec-path)"
+        cp "$helpers/git-remote-http" "$helpers/copy"
+        assert "check finds a copy" "! check_duplicates"
+        rm "$helpers/copy"
+        assert "bundle without the copy passes" "check_duplicates"
+
+        # A bundle of the helpers, whose symlinks lead to a git that is not listed
+        PERMITTED_COPIES=
+        BUNDELF_BINARIES="" BUNDELF_CODE_PATH="$BUNDELF_CODE_PATH-helpers" make_bundle || exit 1
         ;;
 
     verify)
@@ -79,11 +92,9 @@ case "${TEST_PHASE:-build}" in
         echo "$output"
         assert "git starts git-remote-https" "grep -q 'unable to access' <<< ${output@Q}"
 
-        # 5. The helpers include many symlinks to git, which must not become copies of it
+        # 5. The helpers include many symlinks to git
         helpers=$(dirname "$helper")
         assert "symlink to git stays a symlink" "[ -L \"$helpers/git-add\" ]"
-        copies=$(find "$helpers" -type f -size "+$(($(stat -c %s "$git_bin") / 1024 - 1))k" | wc -l)
-        assert "helpers include at most one copy of git" "[ $copies -le 1 ]"
 
         # Print in-container summary and return its status
         status=0

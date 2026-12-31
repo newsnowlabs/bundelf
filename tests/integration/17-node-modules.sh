@@ -60,6 +60,9 @@ case "${TEST_PHASE:-build}" in
 
         log_versions patchelf
         export BUNDELF_DYNAMIC_PATHS="$APP" BUNDELF_NODE_PATH="$APP/node"
+        # OpenVSCode contains some files twice. On Debian, /lib and /usr/lib are one directory, but not in the bundle, so
+        # the script copies a library that is found by both paths to each of them.
+        PERMITTED_COPIES="${APP#/}/.*/(apply-seccomp|kerberos.node)|(usr/)?lib/[^/]*/libgssapi_krb5.so.[0-9.]*"
         make_bundle || exit 1
         assert "BUNDELF_NODE_PATH gives a warning" "grep 'WARNING: BUNDELF_NODE_PATH is ignored' /tmp/make-bundle.log >/dev/null"
 

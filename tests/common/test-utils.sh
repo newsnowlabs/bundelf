@@ -44,12 +44,53 @@ log_versions() {
     } | tee "$BUILD_RECORD.versions"
 }
 
+# Output what identifies the contents of an ELF file: its name as a library, its code and its constants. patchelf changes
+# other parts of a file, so two copies of one file can differ as a whole.
+fingerprint() {
+    local sections=/tmp/sections
+    rm -f "$sections"
+    # objcopy cannot read a file for another processor architecture, but the script does not patch such a file
+    objcopy -O binary -j .text -j .rodata "$1" "$sections" 2>/dev/null && [ -s "$sections" ] || cp "$1" "$sections"
+    { readelf -d "$1" 2>/dev/null | grep SONAME || true; cat "$sections"; } | sha256sum | cut -d ' ' -f 1
+}
+
+# Fail if the bundle contains more than one copy of a program or library. Symlinks and hard links are not copies.
+# PERMITTED_COPIES is a regular expression for the paths in the bundle whose files can be copies of each other. It must
+# match the whole path. The test that sets it must give the reason.
+check_duplicates() {
+    local file id previous= paths= list status=0
+    list=$(
+        find "$BUNDELF_CODE_PATH/" -type f -printf '%i %P\n' | sort -u -k 1,1 | while read -r _ file; do
+            [ "$(od -An -tx1 -N4 "$BUNDELF_CODE_PATH/$file" | tr -d ' ')" = 7f454c46 ] || continue
+            echo "$(fingerprint "$BUNDELF_CODE_PATH/$file") $file"
+        done | sort
+    ) || return 1
+
+    # Lines that are next to each other and have the same fingerprint are copies. The last line completes the last group.
+    while read -r id file; do
+        if [ "$id" = "$previous" ]; then
+            paths="$paths"$'\n'"$file"
+            continue
+        fi
+        if [[ "$paths" = *$'\n'* ]] && grep -qvxE -- "${PERMITTED_COPIES:-}" <<< "$paths"; then
+            echo "ERROR: The bundle contains copies of one file:"
+            (cd "$BUNDELF_CODE_PATH" && while IFS= read -r file; do ls -l "$file"; done <<< "$paths")
+            status=1
+        fi
+        previous="$id"
+        paths="$file"
+    done <<< "$list"$'\nend'
+    return $status
+}
+
 # Make the bundle. If this fails, print what explains the failure. Otherwise, keep patchelf.log for the verify phase.
+# Exit if the bundle contains unnecessary copies, so that a test that expects the script to fail cannot pass for that reason.
 make_bundle() {
     local log=/tmp/make-bundle.log
     rm -rf /tmp/bundelf.*
     if bash "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle 2>&1 | tee "$log"; then
         cat /tmp/bundelf.*/patchelf.log >>"$BUILD_RECORD.patchelf.log"
+        check_duplicates || exit 1
         return 0
     fi
 

@@ -42,6 +42,8 @@ END
 
         log_versions file
         export BUNDELF_DYNAMIC_PATHS="/usr/src/app"
+        # The programs are copies of one program
+        PERMITTED_COPIES='usr/src/app/prog[1-8]'
         PATH="/tmp/slow:$PATH" make_bundle || exit 1
 
         print_test_summary
