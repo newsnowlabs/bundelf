@@ -54,8 +54,8 @@ N.B. `BUNDELF_CODE_PATH` can be different to `BUNDELF_EXEC_PATH`, to allow for
 
 BundELF is controlled through the following environment variables:
 
-- `BUNDELF_CODE_PATH` - [mandatory] the bundle location, a path where binaries and libraries will be copied to e.g. `/opt/bundle/mybundle`.
-- `BUNDELF_EXEC_PATH` - [optional] the path where binaries and libraries will be _executed from_ (defaults to `BUNDELF_CODE_PATH`) - useful where you are building the bundle at a one location and intend to copy or mount it at another location ()`BUNDELF_EXEC_PATH`) before executing.
+- `BUNDELF_CODE_PATH` - [mandatory] the bundle location, a path where binaries and libraries will be copied to e.g. `/opt/bundle/mybundle`. The path must be absolute.
+- `BUNDELF_EXEC_PATH` - [optional] the path where binaries and libraries will be _executed from_ (defaults to `BUNDELF_CODE_PATH`) - useful where you are building the bundle at one location and intend to copy or mount it at another location (`BUNDELF_EXEC_PATH`) before executing. The path must be absolute.
 - `BUNDELF_BINARIES` - [optional] list of specific binaries to be scanned and copied e.g. `"busybox ip bash /path/to/myapp"`
 - `BUNDELF_DYNAMIC_PATHS` - [optional] list optional additional paths (e.g. Node application trees) to be scanned and copied e.g. `/usr/src/myapp`
 - `BUNDELF_EXTRA_LIBS` - [optional] list extra library paths to be scanned and copied (e.g. `/usr/lib/xtables /usr/libexec/coreutils /usr/lib/qemu/*.so`)
@@ -64,6 +64,10 @@ BundELF is controlled through the following environment variables:
 - `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` - [optional] list of extra system library paths to be added to the RPATH
 
 N.B. `BUNDELF_BINARIES`, `BUNDELF_DYNAMIC_PATHS`, `BUNDELF_EXTRA_LIBS` and `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` are lists, separated by spaces or newlines. An item can be a pattern, such as `/usr/lib/qemu/*.so`. Use a full path in a pattern. BundELF does not search the `PATH` for a pattern such as `bash*`.
+
+N.B. If `BUNDELF_LIBPATH_TYPE` is `absolute` and `BUNDELF_EXEC_PATH` differs from `BUNDELF_CODE_PATH`, make the bundle on a system where `BUNDELF_EXEC_PATH` does not exist. With glibc, verification can otherwise use the libraries there, instead of those in the new bundle.
+
+N.B. A `BUNDELF_EXEC_PATH` of `/` is for a bundle that is used as a root directory, e.g. with `chroot`. Use relative library paths for such a bundle, because this path always exists. If you must use absolute library paths, verification with glibc can fail to detect a wrong library.
 
 N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided.
 

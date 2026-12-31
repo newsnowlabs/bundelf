@@ -30,6 +30,7 @@ tests/
 │   ├── 08-globs.sh                    # Globs and multi-line values
 │   ├── 09-verify-detects-faults.sh    # Faults that --verify must report
 │   ├── 10-patch-errors.sh             # Errors when a file cannot be patched
+│   ├── 11-exec-path.sh                # A separate exec path
 │   └── 17-node-modules.sh             # Node, with native modules
 └── run-tests.sh                       # Main test runner
 ```
@@ -58,12 +59,14 @@ tests/
 - git starts a helper binary that is not on the PATH.
 - The script stops, and names the file, if patchelf cannot patch it.
 - Node loads native modules from the bundle: those of OpenVSCode in a bundle from Debian, and of an npm package in a bundle from Alpine.
+- A bundle runs from a `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`, where `BUNDELF_CODE_PATH` does not exist.
+- A bundle whose `BUNDELF_EXEC_PATH` is `/` runs as a root directory.
+- The script refuses a relative `BUNDELF_CODE_PATH` or `BUNDELF_EXEC_PATH`.
 
 ## What the tests do not cover
 
 - A library that is missing from a bundle, if Alpine installs the same library with `bash`. The runner installs `bash` in the image for the verify phase, because the tests are bash scripts. The checks of `make-bundelf-bundle.sh` find a missing library, because they accept only a library in the bundle.
 - Links: in relative mode, a link to a file in another directory is replaced with a copy.
-- A `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
 - File access at run time: no library is opened from outside the bundle, e.g. as shown by strace.
 - Paths that contain spaces or non-ASCII characters.
 - Unexpected warnings in the build log, and temporary files that are left behind.

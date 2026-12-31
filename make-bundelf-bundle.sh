@@ -46,6 +46,21 @@
 #
 # See README.md for full details.
 
+# The script compares BUNDELF_CODE_PATH with absolute paths, and sets the interpreter from BUNDELF_EXEC_PATH. The kernel would
+# look for a relative interpreter in the current directory of each process.
+for name in BUNDELF_CODE_PATH BUNDELF_EXEC_PATH
+do
+  if [[ -n "${!name}" && "${!name}" != /* ]]; then
+    echo "ERROR: $name must be an absolute path, and not '${!name}'" >&2
+    exit 1
+  fi
+done
+
+# Remove any trailing slash, because the script adds a path that starts with a slash. Keep a BUNDELF_EXEC_PATH of '/',
+# which is for a bundle that is used as a root directory, because an empty value means the default.
+BUNDELF_CODE_PATH="${BUNDELF_CODE_PATH%/}"
+[ "$BUNDELF_EXEC_PATH" = "/" ] || BUNDELF_EXEC_PATH="${BUNDELF_EXEC_PATH%/}"
+
 # BUNDELF_EXEC_PATH defaults to BUNDELF_CODE_PATH
 BUNDELF_EXEC_PATH="${BUNDELF_EXEC_PATH:-$BUNDELF_CODE_PATH}"
 
@@ -60,7 +75,6 @@ if [ -z "$LD_PATH" ]; then
   echo "ERROR: No dynamic linker found in /lib (ld-musl-* or ld-linux-*.so.*)" >&2
   exit 1
 fi
-LD_BIN=$(basename "$LD_PATH")
 
 # Match the description that 'file' prints after the colon, and not the filename
 DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
@@ -100,8 +114,8 @@ _verify_rpath_settings() {
   # Verify RPATH settings match expected patterns for relative/absolute mode
   # Returns 0 if all OK, 1 if any problems found
 
-  local BUNDELF_CODE_PATH_REGEX
-  BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
+  local BUNDELF_EXEC_PATH_REGEX
+  BUNDELF_EXEC_PATH_REGEX=$(escape_regex "$BUNDELF_EXEC_PATH")
 
   local status=0
   echo "Verifying RPATH settings..." >&2
@@ -112,8 +126,8 @@ _verify_rpath_settings() {
     rpath=$(patchelf --print-rpath "$file" 2>/dev/null)
 
     if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
-      # For absolute mode, all RPATHs should start with BUNDELF_CODE_PATH (or be empty, should no dynamic libraries be referenced by any bundled binaries)
-      if ! echo "$rpath" | grep -qE "^($BUNDELF_CODE_PATH_REGEX|$)"; then
+      # For absolute mode, all RPATHs should start with BUNDELF_EXEC_PATH (or be empty, should no dynamic libraries be referenced by any bundled binaries)
+      if ! echo "$rpath" | grep -qE "^($BUNDELF_EXEC_PATH_REGEX/|$)"; then
         echo "BAD (expected absolute path)" >&2
         status=1
       else
@@ -177,6 +191,18 @@ remove_foreign_files() {
   mv "$TMP/native" "$TMP/bins-copied"
 }
 
+# Set REPLY to the file in BUNDELF_CODE_PATH that a path in BUNDELF_EXEC_PATH stands for. Any other path is unchanged.
+to_code_path() {
+  REPLY="$1"
+  case "$1" in
+    "$BUNDELF_EXEC_PATH"/*)
+      if [ -e "$BUNDELF_CODE_PATH${1#"$BUNDELF_EXEC_PATH"}" ]; then
+        REPLY="$BUNDELF_CODE_PATH${1#"$BUNDELF_EXEC_PATH"}"
+      fi
+      ;;
+  esac
+}
+
 _verify_library_resolution() {
   # Check that all dynamic library dependencies are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
   # A library that the dynamic linker cannot load on its own gives a warning only: it can be an optional plugin, whose
@@ -184,7 +210,8 @@ _verify_library_resolution() {
   # Returns 0 if all OK, 1 if any problems found
   local status=0
   local lib list_status name path line unresolved_symbols
-  local -a problems unloadable
+  local dir library_path
+  local -a problems unloadable rpath_dirs loader_options
   echo "Verifying library resolution..." >&2
 
   # bash runs a file that is not a program, e.g. an empty file, as a script, which can exit with status 0
@@ -198,11 +225,24 @@ _verify_library_resolution() {
     problems=()
     unloadable=()
     unresolved_symbols=
+    loader_options=()
+
+    # An absolute RPATH names directories in BUNDELF_EXEC_PATH, which might not exist where the bundle is made.
+    # Give the loader the same directories in BUNDELF_CODE_PATH.
+    if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] && [ "$BUNDELF_EXEC_PATH" != "$BUNDELF_CODE_PATH" ]; then
+      library_path=
+      IFS=: read -ra rpath_dirs <<< "$(patchelf --print-rpath "$lib" 2>/dev/null)"
+      for dir in "${rpath_dirs[@]}"; do
+        to_code_path "$dir"
+        library_path="$library_path${library_path:+:}$REPLY"
+      done
+      loader_options=(--library-path "$library_path")
+    fi
 
     # Keep the two streams apart: stdout lists the dependencies, and stderr holds the errors
     # The outer redirection discards the message that bash prints if the loader crashes.
     {
-      "$BUNDELF_CODE_PATH$LD_PATH" --list "$lib" >"$TMP/loader-output" 2>"$TMP/loader-errors"
+      "$BUNDELF_CODE_PATH$LD_PATH" "${loader_options[@]}" --list "$lib" >"$TMP/loader-output" 2>"$TMP/loader-errors"
       list_status=$?
     } 2>/dev/null
 
@@ -216,8 +256,9 @@ _verify_library_resolution() {
         *) continue ;;
       esac
       path=${path% (0x*}
-      case "$path" in
-        "$BUNDELF_CODE_PATH"/* | "$BUNDELF_EXEC_PATH"/*/"$LD_BIN") ;;
+      to_code_path "$path"
+      case "$REPLY" in
+        "$BUNDELF_CODE_PATH"/*) ;;
         *) problems+=("- $path${name:+ $name}") ;;
       esac
     done <"$TMP/loader-output"
@@ -259,6 +300,12 @@ verify() {
 
   # Deduce BUNDELF_CODE_PATH from this script's execution path, when needed.
   [ -z "$BUNDELF_CODE_PATH" ] && BUNDELF_CODE_PATH=$(realpath "$(dirname "$0")/..")
+  BUNDELF_EXEC_PATH="${BUNDELF_EXEC_PATH:-$BUNDELF_CODE_PATH}"
+
+  if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] && [ -e "$BUNDELF_EXEC_PATH" ] &&
+     [ "$(realpath "$BUNDELF_EXEC_PATH")" != "$(realpath "$BUNDELF_CODE_PATH")" ]; then
+    echo "WARNING: '$BUNDELF_EXEC_PATH' exists, so verification can use libraries in it instead of those in '$BUNDELF_CODE_PATH'" >&2
+  fi
 
   # Fast verifications
   _verify_interpreter_paths || final_status=1
@@ -507,7 +554,7 @@ patch_binaries_and_libs_rpath() {
   local rpath_template
 
   if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
-    rpath_template=$(generate_unique_rpath "$BUNDELF_CODE_PATH" "$TMP/system-lib-paths")
+    rpath_template=$(generate_unique_rpath "$BUNDELF_EXEC_PATH" "$TMP/system-lib-paths")
   else
     rpath_template=$(generate_unique_rpath "\$ORIGIN" "$TMP/system-lib-paths")
   fi
