@@ -69,6 +69,8 @@ N.B. If `BUNDELF_LIBPATH_TYPE` is `absolute` and `BUNDELF_EXEC_PATH` differs fro
 
 N.B. A `BUNDELF_EXEC_PATH` of `/` is for a bundle that is used as a root directory, e.g. with `chroot`. Use relative library paths for such a bundle, because this path always exists. If you must use absolute library paths, verification with glibc can fail to detect a wrong library.
 
+N.B. Do not use a colon or a non-ASCII character in the name of a binary or library in `BUNDELF_DYNAMIC_PATHS`, because BundELF can then stop with an error. Spaces are permitted.
+
 N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided.
 
 ### Merged binary directories

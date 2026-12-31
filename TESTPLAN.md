@@ -33,6 +33,7 @@ tests/
 │   ├── 11-exec-path.sh                # A separate exec path
 │   ├── 12-build-system-unchanged.sh   # No changes to files outside the bundle
 │   ├── 13-library-symlinks.sh         # Libraries and programs that symlinks lead to
+│   ├── 14-unusual-filenames.sh        # Paths with spaces, percent signs or punctuation
 │   └── 17-node-modules.sh             # Node, with native modules
 └── run-tests.sh                       # Main test runner
 ```
@@ -73,13 +74,16 @@ tests/
 - If a symlink leads to a program or library that is not listed, the script includes it. Other symlinks to the program lead to the same copy. If a symlink leads to anything else outside the bundle, the script gives a warning.
 - An absolute symlink to a file or directory of the same application leads to the copy in the bundle.
 - `--verify` reports a symlink to a directory outside the bundle that contains a program or library.
+- Programs and libraries whose paths contain spaces or percent signs are patched, in a bundle whose path contains punctuation.
+- The script identifies programs by their contents, even if their paths contain "dynamically linked" or end in `.o`.
+- Paths that contain `.`, `..` or a symlink to a directory get correct RPATHs.
 
 ## What the tests do not cover
 
 - A library that is missing from a bundle, if Alpine installs the same library with `bash`. The runner installs `bash` in the image for the verify phase, because the tests are bash scripts. The checks of `make-bundelf-bundle.sh` find a missing library, because they accept only a library in the bundle.
 - Hard links: in relative mode, a hard link to a file in another directory is replaced with a copy.
 - File access at run time: no library is opened from outside the bundle, e.g. as shown by strace.
-- Paths that contain spaces or non-ASCII characters.
+- Paths that contain colons, quotes or non-ASCII characters.
 - Unexpected warnings in the build log, and temporary files that are left behind.
 
 ## Test results
