@@ -29,7 +29,8 @@ tests/
 │   ├── 07-simple-git.sh               # Helper binaries that are not on the PATH
 │   ├── 08-globs.sh                    # Globs and multi-line values
 │   ├── 09-verify-detects-faults.sh    # Faults that --verify must report
-│   └── 10-patch-errors.sh             # Errors when a file cannot be patched
+│   ├── 10-patch-errors.sh             # Errors when a file cannot be patched
+│   └── 17-node-modules.sh             # Node, with native modules
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -56,6 +57,7 @@ tests/
 - A library for another processor architecture is copied unchanged, with a message.
 - git starts a helper binary that is not on the PATH.
 - The script stops, and names the file, if patchelf cannot patch it.
+- Node loads native modules from the bundle: those of OpenVSCode in a bundle from Debian, and of an npm package in a bundle from Alpine.
 
 ## What the tests do not cover
 
@@ -64,7 +66,6 @@ tests/
 - A `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`.
 - File access at run time: no library is opened from outside the bundle, e.g. as shown by strace.
 - Paths that contain spaces or non-ASCII characters.
-- Node applications with native modules, and `BUNDELF_NODE_PATH`.
 - Unexpected warnings in the build log, and temporary files that are left behind.
 
 ## Test results

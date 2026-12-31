@@ -42,7 +42,6 @@
 # - BUNDELF_EXEC_PATH - path where binaries and libraries will be executed from
 # - BUNDELF_MERGE_BINDIRS - non-empty if all specified binaries should be copied to $BUNDELF_CODE_PATH/bin
 # - BUNDELF_LIBPATH_TYPE - whether to use absolute or relative paths (the default) for RPATH
-# - BUNDELF_NODE_PATH - [optional] path to the node binary, if required to ensure ldd can resolve all library paths in .node files
 # - BUNDELF_EXTRA_SYSTEM_LIB_PATHS - [optional] list of extra system library paths to be added to the RPATH
 #
 # See README.md for full details.
@@ -524,12 +523,6 @@ patch_binaries_and_libs_rpath() {
 
     if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
       rpath="$rpath_template"
-
-      # Add node as a needed library to '.node' files, to avoid misleading ldd errors in verify()
-      if [ -n "$BUNDELF_NODE_PATH" ] && echo "$lib" | grep -qE "\.node$"; then
-        run_patchelf --add-needed "$BUNDELF_CODE_PATH$BUNDELF_NODE_PATH" $lib || exit 1
-      fi
-
     else
       # If $lib is linked in different parts of the file hierarchy, then setting a relative RPATH on one file would break the correct RPATH set on another.
       # To prevent this, we un-hardlink any hardlinked files before we patch them.
@@ -538,20 +531,6 @@ patch_binaries_and_libs_rpath() {
       p=$(dirname "$lib" | sed -r "s|^${BUNDELF_CODE_PATH_REGEX}[/]+||; s|[^/]+|..|g")
       # rpath="\$ORIGIN/$p/lib:\$ORIGIN/$p/usr/lib:\$ORIGIN/$p/usr/lib/xtables"
       rpath="$(echo "$rpath_template" | sed "s|\$ORIGIN|\$ORIGIN${p:+/$p}|g")"
-
-      # Add node as a needed library to '.node' files, to avoid misleading ldd errors in verify()
-      if [ -n "$BUNDELF_NODE_PATH" ] && echo "$lib" | grep -qE "\.node$"; then
-        local NODE_DIR
-        NODE_DIR=$(dirname $BUNDELF_NODE_PATH)
-        local NODE_BASENAME
-        NODE_BASENAME=$(basename $BUNDELF_NODE_PATH)
-
-        # Augment rpath with relative path to the NODE_DIR
-        rpath="$rpath:\$ORIGIN/${p:+$p}$NODE_DIR"
-
-        # Add a needed dynamic library dependency for NODE_BASENAME (will be searched for within the augmented rpath)
-        run_patchelf --add-needed "$NODE_BASENAME" "$lib" || exit 1
-      fi
     fi
 
     run_patchelf --force-rpath --set-rpath "$rpath" "$lib" || exit 1
@@ -623,6 +602,10 @@ all() {
     _extra_libs=($BUNDELF_EXTRA_LIBS)
     _extra_syslibpaths=($BUNDELF_EXTRA_SYSTEM_LIB_PATHS)
   }
+
+  if [ -n "$BUNDELF_NODE_PATH" ]; then
+    echo "WARNING: BUNDELF_NODE_PATH is ignored, because '.node' files do not need it" >&2
+  fi
 
   # Copy elf binaries to BUNDELF_CODE_PATH and generate 'bins-copied' list of ELF binaries
   copy_binaries "${_bins[@]}" >>"$TMP/bins-copied"
