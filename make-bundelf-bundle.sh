@@ -459,11 +459,21 @@ scan_extra_libs() {
 # Using ldd, generate list of resolved library filepaths for each ELF binary and library, e.g.
 # /usr/lib/libaio.so.1
 # /lib/libblkid.so.1
+# The input is a list with no duplicates.
 find_lib_deps() {
   # Use ldd to find library dependencies. The sed regex requires the resolved path to start with '/'
   # to exclude ldd's "not found" output (e.g. "libfoo.so => not found") which would otherwise
   # cause the word "not" to be captured as a path.
-  cat "$@" | sort -u | xargs -P "$(nproc)" -I '{}' ldd '{}' 2>/dev/null | sed -nr 's/^\s*(.*)=>\s*(\/.*)\s\(0x[0-9a-f]+\)$/\2/p' | sort -u
+  #
+  # The ldd processes run in parallel, and each writes a line in several parts, so each needs its own output file.
+  local dir
+  dir=$(mktemp -d -p "$TMP") || return 1
+
+  tr '\n' '\0' <"$1" | xargs -0 -r -P "$(nproc)" -I '{}' \
+    sh -c 'ldd "$1" >"$(mktemp -p "$2")" 2>/dev/null' sh '{}' "$dir"
+
+  find "$dir" -type f -exec cat {} + | sed -nr 's/^\s*(.*)=>\s*(\/.*)\s\(0x[0-9a-f]+\)$/\2/p'
+  rm -rf "$dir"
 }
 
 copy_libs() {
@@ -775,7 +785,7 @@ copy_and_scan_for_dynamics() {
     while IFS= read -r -d '' file
     do
       is_elf "$file" && printf '%s\0' "$file"
-    done < <(find "$q" -type f -print0) | xargs -0 -r -P "$(nproc)" file | grep "$DYNAMICALLY_LINKED"
+    done < <(find "$q" -type f -print0) | xargs -0 -r file | grep "$DYNAMICALLY_LINKED"
   done
 
   # All the files must be in the bundle first, so that a symlink can lead to any of them
@@ -856,10 +866,8 @@ all() {
   # Iteratively find all library dependencies of libraries in 'libs', until no new libraries are found
   while true
   do
-    # Find library dependencies of libraries in 'libs'; append to 'libs-deps'
-    find_lib_deps "$TMP/libs" >>"$TMP/libs-deps"
-
-    sort -u "$TMP/libs" "$TMP/libs-deps" >"$TMP/libs-new"
+    # Add the library dependencies of libraries in 'libs'
+    find_lib_deps "$TMP/libs" | sort -u "$TMP/libs" - >"$TMP/libs-new"
 
     if diff -q "$TMP/libs" "$TMP/libs-new" >/dev/null 2>&1; then
       break

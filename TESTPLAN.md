@@ -34,6 +34,7 @@ tests/
 │   ├── 12-build-system-unchanged.sh   # No changes to files outside the bundle
 │   ├── 13-library-symlinks.sh         # Libraries and programs that symlinks lead to
 │   ├── 14-unusual-filenames.sh        # Paths with spaces, percent signs or punctuation
+│   ├── 15-parallel-scan.sh            # Several ldd processes at the same time
 │   └── 17-node-modules.sh             # Node, with native modules
 └── run-tests.sh                       # Main test runner
 ```
@@ -77,6 +78,7 @@ tests/
 - Programs and libraries whose paths contain spaces or percent signs are patched, in a bundle whose path contains punctuation.
 - The script identifies programs by their contents, even if their paths contain "dynamically linked" or end in `.o`.
 - Paths that contain `.`, `..` or a symlink to a directory get correct RPATHs.
+- The script finds all libraries when the outputs of several ldd processes overlap in time.
 
 ## What the tests do not cover
 
