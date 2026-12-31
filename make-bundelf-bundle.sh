@@ -76,6 +76,9 @@ if [ -z "$LD_PATH" ]; then
   exit 1
 fi
 
+# The resolved BUNDELF_CODE_PATH, which is_in_bundle() sets. Ignore any value from the environment.
+BUNDELF_CODE_REALPATH=
+
 # Match the description that 'file' prints after the colon, and not the filename
 DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
 
@@ -88,6 +91,68 @@ is_elf() {
 
 append() {
   while read line; do echo "${line}${1}"; done
+}
+
+# Check that a path is in the bundle after all symlinks are resolved: a symlink in the bundle can lead out of it.
+# Set REPLY to the resolved path.
+is_in_bundle() {
+  # Keep the resolved BUNDELF_CODE_PATH, because the script calls this function for each file
+  [ -n "$BUNDELF_CODE_REALPATH" ] || BUNDELF_CODE_REALPATH=$(realpath "$BUNDELF_CODE_PATH")
+  REPLY=$(realpath "$1" 2>/dev/null) || REPLY="$1"
+  [[ "$REPLY/" = "$BUNDELF_CODE_REALPATH"/* ]]
+}
+
+# Make a directory in the bundle. Stop if its path leads out of the bundle, because the script would otherwise write to
+# the build system.
+make_bundle_dir() {
+  local dir="$BUNDELF_CODE_PATH$1"
+
+  # Make what comes before a '..' first, because a path can be resolved only if that exists
+  case "$1/" in */../*) make_bundle_dir "${1%/..*}" ;; esac
+
+  # A directory that does not exist yet is in the bundle if its nearest existing parent is
+  while ! [ -e "$dir" ] && ! [ -L "$dir" ]; do dir=$(dirname "$dir"); done
+
+  if ! is_in_bundle "$dir"; then
+    echo "ERROR: Cannot write to '$BUNDELF_CODE_PATH$1': it leads out of the bundle, to '$REPLY'" >&2
+    exit 1
+  fi
+
+  mkdir -p "$BUNDELF_CODE_PATH$1" || exit 1
+}
+
+# Copy a file to a path in the bundle: copy_to_bundle <cp options> <file> <path>
+# Remove any file that is at the path already, because cp would write through a symlink or a hard link. Copy first, because
+# the file to copy can be a link at the path. Stop on failure.
+copy_to_bundle() {
+  local dest="$BUNDELF_CODE_PATH$3"
+  local dir
+
+  make_bundle_dir "$(dirname "$3")"
+  if ! dir=$(mktemp -d "$(dirname "$dest")/.bundelf.XXXXXXXXXX") || ! cp "$1" "$2" "$dir/file" ||
+     ! rm -f "$dest" || ! mv "$dir/file" "$dest" || ! rmdir "$dir"; then
+    echo "ERROR: Cannot copy '$2' to '$dest'" >&2
+    exit 1
+  fi
+}
+
+# Make BUNDELF_CODE_PATH. Stop if it cannot hold a new bundle.
+prepare_code_path() {
+  local files
+
+  if [ -z "$BUNDELF_CODE_PATH" ] || ! mkdir -p "$BUNDELF_CODE_PATH" || [ "$(realpath "$BUNDELF_CODE_PATH")" = "/" ]; then
+    echo "ERROR: BUNDELF_CODE_PATH must be a directory for the bundle, and cannot be '/'" >&2
+    exit 1
+  fi
+
+  # Files that are there already, such as an earlier bundle, could become part of the bundle, or be links out of it
+  if ! files=$(ls -A "$BUNDELF_CODE_PATH/") || [ -n "$files" ]; then
+    echo "ERROR: BUNDELF_CODE_PATH must be an empty directory, or not exist, but '$BUNDELF_CODE_PATH' contains files" >&2
+    exit 1
+  fi
+
+  # Make this list now. With 'set -C', this fails if another build has just made the list.
+  (set -C; : >"$BUNDELF_CODE_PATH/.binelfs") || exit 1
 }
 
 _verify_interpreter_paths() {
@@ -160,7 +225,7 @@ _verify_symlinks() {
     else
       echo "GOOD" >&2
     fi
-  done < <(find "$BUNDELF_CODE_PATH" -type l)
+  done < <(find "$BUNDELF_CODE_PATH/" -type l) # The slash is needed if BUNDELF_CODE_PATH is a symlink
 
   return $status
 }
@@ -322,12 +387,6 @@ verify() {
 copy_binaries() {
   # Copy any binaries we require to the install location, outputting their new paths.
 
-  if [ -n "$BUNDELF_MERGE_BINDIRS" ]; then
-    mkdir -p "$BUNDELF_CODE_PATH/bin"
-  else
-    mkdir -p "$BUNDELF_CODE_PATH"
-  fi
-
   for bin in "$@"
   do
     local file
@@ -337,11 +396,10 @@ copy_binaries() {
 
     if [ -n "$file" ]; then
       if [ -z "$BUNDELF_MERGE_BINDIRS" ]; then
-        mkdir -p "$BUNDELF_CODE_PATH$(dirname "$file")"
-        cp -a --dereference "$file" "$BUNDELF_CODE_PATH$(dirname "$file")/"
+        copy_to_bundle -aL "$file" "$file"
         echo "$BUNDELF_CODE_PATH$file"
       else
-        cp -p --dereference "$file" "$BUNDELF_CODE_PATH/bin/"
+        copy_to_bundle -pL "$file" "/bin/$basename"
         echo "$BUNDELF_CODE_PATH/bin/$basename"
       fi
     fi
@@ -366,8 +424,6 @@ find_lib_deps() {
 }
 
 copy_libs() {
-  mkdir -p "$BUNDELF_CODE_PATH"
-
   local BUNDELF_CODE_PATH_REGEX
   BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
 
@@ -376,41 +432,45 @@ copy_libs() {
   # N.B. These steps are all needed to ensure the Alpine dynamic linker can resolve library filepaths as required.
   #      For more, see https://www.musl-libc.org/doc/1.0.0/manual.html
   #
-  grep -v "^$BUNDELF_CODE_PATH_REGEX" "$@" | sort -u | while IFS= read -r file
+  grep -v "^$BUNDELF_CODE_PATH_REGEX/" "$@" | sort -u | while IFS= read -r file
   do
     # Copy $file; and if $file is a symlink, also copy its target.
     # This could result in duplicate copy operations if multiple symlinks point to the same target,
     # but has the advantage of simplicity.
-    # N.B. We use mkdir -p + cp rather than cp --parents, to avoid failures on usrmerge systems
+    # N.B. copy_to_bundle uses mkdir -p + cp rather than cp --parents, to avoid failures on usrmerge systems
     # where /lib is a symlink to usr/lib: cp -a --parents would copy /lib as a symlink, and
     # subsequent directory creation through it would fail.
-    mkdir -p "$BUNDELF_CODE_PATH$(dirname "$file")"
-    cp -a "$file" "$BUNDELF_CODE_PATH$(dirname "$file")/"
+    copy_to_bundle -a "$file" "$file"
 
     # If $file is a symlink, then copy its target too, as the target might not otherwise be copied.
     if [ -L "$file" ]; then
-      # local target=$(realpath -m "$(dirname "$file")/$(readlink "$file")")
       local target
-      target=$(dirname "$file")/$(readlink "$file")
-      mkdir -p "$BUNDELF_CODE_PATH$(dirname "$target")"
-      cp -a "$target" "$BUNDELF_CODE_PATH$(dirname "$target")/"
+      target=$(readlink "$file")
+      [[ "$target" = /* ]] || target="$(dirname "$file")/$target"
+      copy_to_bundle -a "$target" "$target"
     fi
 
     if [ "$file" != "$LD_PATH" ]; then
       echo "$BUNDELF_CODE_PATH$file"
     fi
-  done
+  done || return 1
 
   # Also output paths that were already in BUNDELF_CODE_PATH (e.g. .node files from
   # BUNDELF_DYNAMIC_PATHS): they were skipped by copy_libs above since they don't need
   # re-copying, but must appear in the output so callers have a complete set of destination
   # paths for RPATH patching.
-  grep "^$BUNDELF_CODE_PATH_REGEX" "$@" | sort -u
+  grep "^$BUNDELF_CODE_PATH_REGEX/" "$@" | sort -u
 }
 
 # Run patchelf, whose last argument must be the file to patch, and log the command and its output.
 run_patchelf() {
   local output status
+
+  # patchelf follows symlinks, so it could otherwise change a file of the build system
+  if ! is_in_bundle "${*: -1}"; then
+    echo "ERROR: Cannot patch '${*: -1}': it leads out of the bundle, to '$REPLY'" >&2
+    return 1
+  fi
 
   echo "patchelf ${*@Q}" >>"$TMP/patchelf.log"
   output=$(patchelf "$@" 2>&1)
@@ -430,66 +490,34 @@ patch_binary() {
   run_patchelf --set-interpreter "$BUNDELF_EXEC_PATH$LD_PATH" "$1"
 }
 
-# Function to replace links with direct copies when using relative RPATHs.
-# Only replaces links when source and target are in different directories,
-# and thus need different RPATHs.
+# For relative RPATHs, replace a link whose source and target are in different directories with a copy, because each needs its
+# own RPATH.
 replace_link() {
   local file="$1"
-  local tmp_file
+  local file_dir linked_file
+
+  # ldd can report a library through a symlink to a directory outside the bundle
+  if ! is_in_bundle "$(dirname "$file")"; then
+    echo "ERROR: Cannot patch '$file': it leads out of the bundle, to '$REPLY'" >&2
+    return 1
+  fi
+  file_dir="$REPLY"
 
   [ "$BUNDELF_LIBPATH_TYPE" = "relative" ] || return 0
 
-  # Handle symlinks - only replace if target is in a different directory
   if [ -L "$file" ]; then
-    local link_target
-    link_target=$(readlink "$file")
-    local file_dir
-    file_dir=$(dirname "$(realpath "$file")")
-
-    if [ "${link_target#/}" = "$link_target" ]; then
-        # Relative symlink: Resolve target relative to symlink location
-        local target_full
-        target_full="$(cd "$(dirname "$file")" && realpath -m "$link_target")"
-        local target_dir
-        target_dir=$(dirname "$target_full")
-    else
-        # Absolute symlink: Already have full path
-        local target_dir
-        target_dir=$(dirname "$(realpath "$link_target")")
+    if [ "$file_dir" != "$(dirname "$(realpath "$file")")" ]; then
+      copy_to_bundle -pL "$file" "${file#"$BUNDELF_CODE_PATH"}"
     fi
-
-    if [ "$file_dir" != "$target_dir" ]; then
-        tmp_file=$(mktemp)
-        cp -L "$file" "$tmp_file" && mv "$tmp_file" "$file"
-    fi
-    return 0
-  fi
-
-  # Handle hard links - only replace if any hard link is in a different directory
-  local link_count
-  link_count=$(stat -c %h "$file")
-  if [ "$link_count" -gt 1 ]; then
-    local file_dir
-    file_dir=$(dirname "$file")
-    local needs_replacement=0
-
-    # Find all hard links to this inode and check their directories
-    while IFS= read -r linked_file; do
-      local linked_dir
-      linked_dir=$(dirname "$linked_file")
-      if [ "$linked_dir" != "$file_dir" ]; then
-        needs_replacement=1
+  elif [ "$(stat -c %h "$file")" -gt 1 ]; then
+    # Find a hard link to this file in another directory
+    while IFS= read -r -d '' linked_file; do
+      if [ "$(dirname "$linked_file")" != "$file_dir" ]; then
+        copy_to_bundle -p "$file" "${file#"$BUNDELF_CODE_PATH"}"
         break
       fi
-    done < <(find "$BUNDELF_CODE_PATH" -samefile "$file")
-
-    if [ "$needs_replacement" -eq 1 ]; then
-        tmp_file=$(mktemp)
-        cp -dp "$file" "$tmp_file" && mv "$tmp_file" "$file"
-    fi
+    done < <(find "$BUNDELF_CODE_REALPATH/" -samefile "$file" -print0)
   fi
-
-  return 0
 }
 
 patch_interpreters() {
@@ -562,20 +590,16 @@ patch_binaries_and_libs_rpath() {
   echo "BUNDELF_CODE_PATH: $BUNDELF_CODE_PATH" >>$TMP/patchelf.log
   echo "RPATH template: ${rpath_template@Q}" >>$TMP/patchelf.log
 
-  local BUNDELF_CODE_PATH_REGEX
-  BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
-
   while IFS= read -r lib
   do
+    # If $lib is linked in different parts of the file hierarchy, then setting a relative RPATH on one file would break the correct RPATH set on another.
+    # To prevent this, we un-hardlink any hardlinked files before we patch them.
+    replace_link "$lib" || exit 1
 
     if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
       rpath="$rpath_template"
     else
-      # If $lib is linked in different parts of the file hierarchy, then setting a relative RPATH on one file would break the correct RPATH set on another.
-      # To prevent this, we un-hardlink any hardlinked files before we patch them.
-      replace_link "$lib"
-
-      p=$(dirname "$lib" | sed -r "s|^${BUNDELF_CODE_PATH_REGEX}[/]+||; s|[^/]+|..|g")
+      p=$(dirname "${lib#"$BUNDELF_CODE_PATH"}" | sed -r 's|^/+||; s|[^/]+|..|g')
       # rpath="\$ORIGIN/$p/lib:\$ORIGIN/$p/usr/lib:\$ORIGIN/$p/usr/lib/xtables"
       rpath="$(echo "$rpath_template" | sed "s|\$ORIGIN|\$ORIGIN${p:+/$p}|g")"
     fi
@@ -589,12 +613,21 @@ copy_and_scan_for_dynamics() {
   # - This should include all Theia .node files and spawn-helper, but not statically-linked binaries like 'rg'
   # - The only way to tell if a file is an ELF binary (or library) is to check the first 4 bytes for the magic byte sequence.
 
-  mkdir -p "$BUNDELF_CODE_PATH"
+  local dir
 
   for q in "$@"
   do
     # Skip anything that is not a directory
     [ -d "$q" ] || continue
+
+    make_bundle_dir "$(dirname "/$q")"
+
+    # tar replaces a file, but it can write through a symlink to a directory
+    while IFS= read -r -d '' dir
+    do
+      dir=${dir%"${dir##*[!/]}"} # With a trailing slash, -L would test what the symlink leads to
+      [ -L "$BUNDELF_CODE_PATH/$dir" ] && make_bundle_dir "/$dir"
+    done < <(find "$q" -type d -print0)
 
     tar cv "$q" 2>/dev/null | tar x -C "$BUNDELF_CODE_PATH/"
 
@@ -621,12 +654,14 @@ classify_dynamics() {
 
 write_digest() {
   # Prepare full and unique list of ELF binaries and libs for reference purposes and for checking
+  # Remove what is at the paths already, because an application can have symlinks there
+  rm -f "$BUNDELF_CODE_PATH/.binelfs" "$BUNDELF_CODE_PATH/.libelfs"
   sort -u $TMP/bins-copied >"$BUNDELF_CODE_PATH/.binelfs"
   sort -u $TMP/libs-copied-final >"$BUNDELF_CODE_PATH/.libelfs"
 }
 
 init() {
-  for dep in file hexdump xargs patchelf ldd
+  for dep in file hexdump xargs patchelf ldd realpath
   do
     if ! [ -x "$(which $dep)" ]; then
       depsmissing=1
@@ -653,6 +688,8 @@ all() {
   if [ -n "$BUNDELF_NODE_PATH" ]; then
     echo "WARNING: BUNDELF_NODE_PATH is ignored, because '.node' files do not need it" >&2
   fi
+
+  prepare_code_path
 
   # Copy elf binaries to BUNDELF_CODE_PATH and generate 'bins-copied' list of ELF binaries
   copy_binaries "${_bins[@]}" >>"$TMP/bins-copied"
@@ -686,7 +723,7 @@ all() {
 
   # Copy system libraries from 'libs' to BUNDELF_CODE_PATH and write the complete set of destination
   # paths (newly copied + pre-existing) to 'libs-copied-final', for use by patch_binaries_and_libs_rpath.
-  copy_libs "$TMP/libs" >"$TMP/libs-copied-final"
+  copy_libs "$TMP/libs" >"$TMP/libs-copied-final" || exit 1
 
   remove_foreign_files
 
@@ -706,9 +743,10 @@ all() {
   write_digest
 
   # Copy LD and create convenience symlink to ld
-  mkdir -p "$BUNDELF_CODE_PATH$(dirname "$LD_PATH")"
-  cp "$LD_PATH" "$BUNDELF_CODE_PATH$(dirname "$LD_PATH")/"
-  ln -sf "$(echo "$LD_PATH" | sed -r 's|^/lib/|./|')" "$BUNDELF_CODE_PATH/lib/ld"
+  copy_to_bundle -L "$LD_PATH" "$LD_PATH"
+  make_bundle_dir "/lib"
+  rm -f "$BUNDELF_CODE_PATH/lib/ld" # 'ln -f' would make the symlink inside a directory that this leads to
+  ln -s "$(echo "$LD_PATH" | sed -r 's|^/lib/|./|')" "$BUNDELF_CODE_PATH/lib/ld"
 }
 
 # Run with --verify in the distribution that made the bundle, and with the bundle at the path where it was made, to check

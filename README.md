@@ -54,7 +54,7 @@ N.B. `BUNDELF_CODE_PATH` can be different to `BUNDELF_EXEC_PATH`, to allow for
 
 BundELF is controlled through the following environment variables:
 
-- `BUNDELF_CODE_PATH` - [mandatory] the bundle location, a path where binaries and libraries will be copied to e.g. `/opt/bundle/mybundle`. The path must be absolute.
+- `BUNDELF_CODE_PATH` - [mandatory] the bundle location, a path where binaries and libraries will be copied to e.g. `/opt/bundle/mybundle`. The path must be absolute, and cannot be `/`. The directory must be empty, or not exist. If it contains a file, such as an earlier bundle, BundELF stops with an error.
 - `BUNDELF_EXEC_PATH` - [optional] the path where binaries and libraries will be _executed from_ (defaults to `BUNDELF_CODE_PATH`) - useful where you are building the bundle at one location and intend to copy or mount it at another location (`BUNDELF_EXEC_PATH`) before executing. The path must be absolute.
 - `BUNDELF_BINARIES` - [optional] list of specific binaries to be scanned and copied e.g. `"busybox ip bash /path/to/myapp"`
 - `BUNDELF_DYNAMIC_PATHS` - [optional] list optional additional paths (e.g. Node application trees) to be scanned and copied e.g. `/usr/src/myapp`
