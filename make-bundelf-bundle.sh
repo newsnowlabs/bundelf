@@ -64,6 +64,10 @@ BUNDELF_CODE_PATH="${BUNDELF_CODE_PATH%/}"
 # BUNDELF_EXEC_PATH defaults to BUNDELF_CODE_PATH
 BUNDELF_EXEC_PATH="${BUNDELF_EXEC_PATH:-$BUNDELF_CODE_PATH}"
 
+# For programs and libraries that can be at another path in the bundle than on the build system, the resolved path on the
+# build system and the path in the bundle
+declare -A COPIED_FILES
+
 # Whether to use absolute or relative paths for RPATH
 BUNDELF_LIBPATH_TYPE="${BUNDELF_LIBPATH_TYPE:-relative}"
 
@@ -82,13 +86,6 @@ BUNDELF_CODE_REALPATH=
 # Match the description that 'file' prints after the colon, and not the filename
 DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
 
-is_elf() {
-  local magic
-  # With '-d ""', read stops at a NUL character. It would otherwise skip them, and read all of a large file of NULs.
-  LC_ALL=C IFS= read -r -d '' -n 4 magic <"$1" 2>/dev/null
-  [ "$magic" = $'\x7fELF' ]
-}
-
 append() {
   while read line; do echo "${line}${1}"; done
 }
@@ -100,6 +97,33 @@ is_in_bundle() {
   [ -n "$BUNDELF_CODE_REALPATH" ] || BUNDELF_CODE_REALPATH=$(realpath "$BUNDELF_CODE_PATH")
   REPLY=$(realpath "$1" 2>/dev/null) || REPLY="$1"
   [[ "$REPLY/" = "$BUNDELF_CODE_REALPATH"/* ]]
+}
+
+is_elf() {
+  local magic
+  # With '-d ""', read stops at a NUL character. It would otherwise skip them, and read all of a large file of NULs.
+  LC_ALL=C IFS= read -r -d '' -n 4 magic <"$1" 2>/dev/null
+  [ "$magic" = $'\x7fELF' ]
+}
+
+# Tell whether a file is a program or library, and not another ELF file, such as an object file or a core dump
+is_program_or_library() {
+  is_elf "$1" || return 1
+  # The type of the file is ET_EXEC (2) or ET_DYN (3), in either byte order
+  case "$(od -An -tx1 -j16 -N2 "$1" | tr -d ' \n')" in
+    0[23]00 | 000[23]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Set REPLY to the first program or library in a directory or its subdirectories. Fail if there is none.
+find_program_or_library() {
+  # Omit empty files, such as those in /proc, because some of them block a process that reads them
+  while IFS= read -r -d '' REPLY
+  do
+    [ -f "$REPLY" ] && is_program_or_library "$REPLY" && return 0
+  done < <(find "$(realpath "$1")" \( -type f -o -type l \) -size +0 -print0 2>/dev/null)
+  return 1
 }
 
 # Make a directory in the bundle. Stop if its path leads out of the bundle, because the script would otherwise write to
@@ -212,7 +236,8 @@ _verify_rpath_settings() {
 }
 
 _verify_symlinks() {
-  # Check for broken symlinks within the bundle
+  # Check for broken symlinks within the bundle, and for symlinks to programs and libraries outside it, or to directories
+  # outside it that contain them
   # Returns 0 if all OK, 1 if any problems found
   local status=0
   echo "Verifying symlinks..." >&2
@@ -221,6 +246,12 @@ _verify_symlinks() {
     echo -n "- symlink: $link ... " >&2
     if ! [ -e "$link" ]; then
       echo "BAD (broken link)" >&2
+      status=1
+    elif [ -f "$link" ] && is_program_or_library "$link" && ! is_in_bundle "$link"; then
+      echo "BAD (leads out of the bundle, to '$REPLY')" >&2
+      status=1
+    elif [ -d "$link" ] && ! is_in_bundle "$link" && find_program_or_library "$link"; then
+      echo "BAD (leads out of the bundle, to a directory that contains '$REPLY'. Add the directory to BUNDELF_DYNAMIC_PATHS.)" >&2
       status=1
     else
       echo "GOOD" >&2
@@ -268,6 +299,20 @@ to_code_path() {
   esac
 }
 
+# As is_in_bundle, for a path that the loader reports. Many files have the same dependencies, so keep each result.
+is_dependency_in_bundle() {
+  if [ -z "${dependencies[$1]}" ]; then
+    to_code_path "$1"
+    if [[ "$REPLY" = /* ]] && is_in_bundle "$REPLY"; then
+      dependencies[$1]="in-bundle"
+    else
+      dependencies[$1]="$REPLY"
+    fi
+  fi
+  REPLY="${dependencies[$1]}"
+  [ "$REPLY" = "in-bundle" ]
+}
+
 _verify_library_resolution() {
   # Check that all dynamic library dependencies are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
   # A library that the dynamic linker cannot load on its own gives a warning only: it can be an optional plugin, whose
@@ -277,6 +322,7 @@ _verify_library_resolution() {
   local lib list_status name path line unresolved_symbols
   local dir library_path
   local -a problems unloadable rpath_dirs loader_options
+  local -A dependencies
   echo "Verifying library resolution..." >&2
 
   # bash runs a file that is not a program, e.g. an empty file, as a script, which can exit with status 0
@@ -311,6 +357,8 @@ _verify_library_resolution() {
       list_status=$?
     } 2>/dev/null
 
+    is_in_bundle "$lib" || problems+=("- $REPLY is outside the bundle")
+
     # Dependencies that resolve to a path outside the bundle, from lines such as 'libz.so.1 => /lib/libz.so.1 (0x7f...)'.
     # glibc's loader prints only the path, with no arrow, if a file names its dependency by a path.
     while IFS= read -r line; do
@@ -321,11 +369,7 @@ _verify_library_resolution() {
         *) continue ;;
       esac
       path=${path% (0x*}
-      to_code_path "$path"
-      case "$REPLY" in
-        "$BUNDELF_CODE_PATH"/*) ;;
-        *) problems+=("- $path${name:+ $name}") ;;
-      esac
+      is_dependency_in_bundle "$path" || problems+=("- $REPLY${name:+ $name}")
     done <"$TMP/loader-output"
 
     # Libraries and symbol versions that the loader cannot find. musl's loader names every missing library, and glibc's
@@ -398,9 +442,11 @@ copy_binaries() {
       if [ -z "$BUNDELF_MERGE_BINDIRS" ]; then
         copy_to_bundle -aL "$file" "$file"
         echo "$BUNDELF_CODE_PATH$file"
+        COPIED_FILES["$(realpath "$file")"]="$file"
       else
         copy_to_bundle -pL "$file" "/bin/$basename"
         echo "$BUNDELF_CODE_PATH/bin/$basename"
+        COPIED_FILES["$(realpath "$file")"]="/bin/$basename"
       fi
     fi
   done
@@ -426,6 +472,7 @@ find_lib_deps() {
 copy_libs() {
   local BUNDELF_CODE_PATH_REGEX
   BUNDELF_CODE_PATH_REGEX=$(escape_regex "$BUNDELF_CODE_PATH")
+  local target
 
   # For each resolved library filepath, copy $file to the install location.
   #
@@ -434,20 +481,27 @@ copy_libs() {
   #
   grep -v "^$BUNDELF_CODE_PATH_REGEX/" "$@" | sort -u | while IFS= read -r file
   do
-    # Copy $file; and if $file is a symlink, also copy its target.
+    # Copy $file; and while it is a symlink within its own directory, also copy its target, as the target might not
+    # otherwise be copied. Copy any other symlink as the file that it leads to: the symlink could lead out of the bundle
+    # (e.g. to /etc/alternatives on Debian), or to a directory that needs a different relative RPATH.
     # This could result in duplicate copy operations if multiple symlinks point to the same target,
     # but has the advantage of simplicity.
     # N.B. copy_to_bundle uses mkdir -p + cp rather than cp --parents, to avoid failures on usrmerge systems
     # where /lib is a symlink to usr/lib: cp -a --parents would copy /lib as a symlink, and
     # subsequent directory creation through it would fail.
-    copy_to_bundle -a "$file" "$file"
-
-    # If $file is a symlink, then copy its target too, as the target might not otherwise be copied.
-    if [ -L "$file" ]; then
-      local target
-      target=$(readlink "$file")
-      [[ "$target" = /* ]] || target="$(dirname "$file")/$target"
+    target="$file"
+    # -e fails for a symlink that is broken or part of a cycle, so each chain that this loop follows has an end
+    while [ -L "$target" ] && [ -e "$target" ] && [[ "$(readlink "$target")" != */* ]]
+    do
       copy_to_bundle -a "$target" "$target"
+      target="$(dirname "$target")/$(readlink "$target")"
+    done
+
+    if [ -e "$target" ]; then
+      copy_to_bundle -pL "$target" "$target"
+    else
+      echo "ERROR: Cannot copy '$file': '$target' is a broken symlink" >&2
+      exit 1
     fi
 
     if [ "$file" != "$LD_PATH" ]; then
@@ -577,7 +631,7 @@ generate_unique_rpath() {
 
 patch_binaries_and_libs_rpath() {
   # For all ELF binaries and libs, set the RPATH to our own, and force RPATH use.
-  local p
+  local p dir
   local rpath
   local rpath_template
 
@@ -599,13 +653,108 @@ patch_binaries_and_libs_rpath() {
     if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
       rpath="$rpath_template"
     else
-      p=$(dirname "${lib#"$BUNDELF_CODE_PATH"}" | sed -r 's|^/+||; s|[^/]+|..|g')
+      # Each directory of the path needs one '..'. Resolve the path first, because it can contain '.', '..' or a symlink.
+      is_in_bundle "$(dirname "$lib")"
+      dir="${REPLY#"$BUNDELF_CODE_REALPATH"}"
+
+      p=$(echo "$dir" | sed -r 's|^/+||; s|[^/]+|..|g')
       # rpath="\$ORIGIN/$p/lib:\$ORIGIN/$p/usr/lib:\$ORIGIN/$p/usr/lib/xtables"
       rpath="$(echo "$rpath_template" | sed "s|\$ORIGIN|\$ORIGIN${p:+/$p}|g")"
     fi
 
     run_patchelf --force-rpath --set-rpath "$rpath" "$lib" || exit 1
   done < <(sort -u "$@")
+}
+
+# Replace a symlink in the bundle with a relative one: set_symlink <symlink> <its resolved directory> <path in the bundle>
+set_symlink() {
+  local up
+  up=$(echo "${2#"$BUNDELF_CODE_REALPATH"}" | sed -r 's|^/+||; s|[^/]+|..|g')
+  if ! rm "$1" || ! ln -s "${up:-.}$3" "$1"; then
+    echo "ERROR: Cannot make the symlink '$1'" >&2
+    exit 1
+  fi
+}
+
+# Make each symlink that tar has copied work on any system:
+# - If it leads to a program that is in the bundle, make it lead there: many symlinks can lead to one program, e.g. to
+#   busybox. The bundle can have the program at another path than the build system, e.g. for BUNDELF_MERGE_BINDIRS.
+# - If it leads to a library that is in the bundle, make it lead there, if the library is in the same directory or RPATHs are
+#   absolute. With relative RPATHs, a library in another directory needs a copy: the dynamic linker applies the RPATH to the
+#   directory of the symlink, so the library could otherwise load others from the host.
+# - If it leads to any other program or library, replace it with a copy of the file, so that the file is in the bundle.
+#   Output its type, as 'file' does, if it is dynamically linked.
+# - If it leads to any other file or to a directory in one of the paths, make it lead to the copy in the bundle: an absolute
+#   symlink would otherwise lead to the host.
+# - If it leads to anything else outside the bundle, give a warning, because it can be intended, e.g. for a file in /etc.
+#   verify() fails if this is a directory that contains a program or library.
+# A symlink that is still broken after this makes verify() fail.
+replace_symlinks() {
+  local q link dest target path root in_bundle any_dir type dir
+
+  for q in "$@"
+  do
+    while IFS= read -r -d '' link
+    do
+      dest="$BUNDELF_CODE_PATH/$link"
+      [ -L "$dest" ] && [ -e "$link" ] || continue
+
+      # With BUNDELF_MERGE_BINDIRS, bin/ can have a different program of the same name
+      in_bundle=
+      [ -e "$dest" ] && is_in_bundle "$dest" && { ! is_program_or_library "$link" || cmp -s "$link" "$dest"; } && in_bundle=1
+
+      # Most symlinks need no change
+      if [ -n "$in_bundle" ] && { [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] || [[ "$(readlink "$link")" != */* ]]; }; then
+        continue
+      fi
+
+      # Leave a path that itself leads out of the bundle
+      is_in_bundle "$(dirname "$dest")" || continue
+      dir="$REPLY"
+
+      target=$(realpath "$link")
+      if ! [ -f "$link" ] || ! is_program_or_library "$link"; then
+        [ -z "$in_bundle" ] && [ -e "$dest" ] || continue
+        for path in "$@"
+        do
+          root=$(realpath "$path")
+          [[ "$target/" = "$root"/* ]] || continue
+          path="/${path#/}${target#"$root"}"
+          if [ -e "$BUNDELF_CODE_PATH$path" ] && is_in_bundle "$BUNDELF_CODE_PATH$path"; then
+            set_symlink "$dest" "$dir" "$path"
+            continue 2
+          fi
+        done
+        echo "WARNING: Symlink '$link' leads out of the bundle, to '$target'" >&2
+        continue
+      fi
+
+      # Whether the symlink can lead to any directory: always for a program, and for a library if RPATHs are absolute
+      type=$(file -bL "$link")
+      any_dir=1
+      if [[ "$type" = *"dynamically linked"* && "$type" != *", interpreter "* ]] && [ "$BUNDELF_LIBPATH_TYPE" = "relative" ]; then
+        any_dir=
+      fi
+
+      if [ -n "$in_bundle" ]; then
+        [ -z "$any_dir" ] && [ "$(dirname "$target")" != "$(realpath "$(dirname "$link")")" ] || continue
+      else
+        for path in "$target" "${COPIED_FILES["$target"]}"
+        do
+          if [ -n "$path" ] && is_in_bundle "$BUNDELF_CODE_PATH$path" && cmp -s "$target" "$REPLY" &&
+             { [ -n "$any_dir" ] || [ "$(dirname "$REPLY")" = "$dir" ]; }; then
+            set_symlink "$dest" "$dir" "$path"
+            continue 2
+          fi
+        done
+      fi
+
+      [ -n "$in_bundle" ] || echo "Including '$target' in the bundle, because the symlink '$link' leads to it" >&2
+      copy_to_bundle -pL "$link" "/$link"
+      COPIED_FILES["$target"]="/${link#/}" # Other symlinks can lead to this copy
+      file -L "$link" | grep "$DYNAMICALLY_LINKED"
+    done < <(find "$q" -type l -print0 2>/dev/null)
+  done
 }
 
 copy_and_scan_for_dynamics() {
@@ -633,6 +782,9 @@ copy_and_scan_for_dynamics() {
 
     find "$q" -type f -print0 | xargs -0 -P "$(nproc)" -I '{}' hexdump -n 4 -e '4/1 "%2x" " {}\n"' {} | sed '/^7f454c46/!d; s/^7f454c46 //' | xargs -P "$(nproc)" file | grep "$DYNAMICALLY_LINKED"
   done
+
+  # All the files must be in the bundle first, so that a symlink can lead to any of them
+  replace_symlinks "$@"
 }
 
 # Add each file that 'file' has described to 'bins-copied' if it has an interpreter, and otherwise to 'libs-copied'.

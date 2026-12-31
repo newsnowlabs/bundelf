@@ -38,10 +38,10 @@ In short, BundELF works by modifying the interpreter RPATH records inside the EL
 In practice, the process is a little more involved. Here's what BundELF does:
 
 1. Copy your needed binary executables to the bundle location. If fully-qualified filepaths are given, they will be used, otherwise the binary will be located on the `PATH` using `which`.
-2. Copy any specifically needed application folders (e.g. Node apps) to the bundle location, and scan them for any contained executable binaries or dynamic libraries.
+2. Copy any specifically needed application folders (e.g. Node apps) to the bundle location, and scan them for any contained executable binaries or dynamic libraries. If a symlink there leads to a binary or library that is not in the bundle, BundELF includes that file and prints a message. If an absolute symlink leads to another file or to a directory in `BUNDELF_DYNAMIC_PATHS`, BundELF makes it lead to the copy in the bundle. If a symlink leads to anything else outside the bundle, BundELF keeps the symlink and prints a warning. If such a symlink is relative, it is broken in the bundle, and verification fails. Verification also fails if the symlink leads to a directory that contains a binary or library. To prevent this, also list the directory that it leads to.
 3. Detect the dynamic library dependencies of each binary.
 4. Scan any specifically-needed extra dynamic library folders for additional libraries to bundle.
-5. Copy all needed dynamic libraries (dependencies plus extras specified) to the bundle location.
+5. Copy all needed dynamic libraries (dependencies plus extras specified) to the bundle location. If a library is a symlink that leads to another directory, BundELF copies the file that the symlink leads to. BundELF keeps a symlink in `BUNDELF_DYNAMIC_PATHS` to a library that is in the bundle, if the library is in the same directory or library paths are absolute.
 6. Generate a comprehensive set of 'system' library paths for the bundle, adding any specifically-needed extra extra library paths.
 7. Detect the dynamic linker (e.g. `/lib/ld-musl-x86_64.so.1` or `/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2`), copy it to the bundle and patch all bundled binaries to use it.
 8. Generate a suitable absolute or relative library path (`RPATH`) and patch (using [`patchelf`](https://github.com/droidian/patchelf)) all bundled binaries and dynamic libraries to use it.
@@ -77,25 +77,18 @@ By default, a bundle keeps the original path of each file. For example, BundELF 
 
 If `BUNDELF_MERGE_BINDIRS` is set, BundELF copies each binary in `BUNDELF_BINARIES` to `$BUNDELF_CODE_PATH/bin`, and puts nothing at its original path. Files from `BUNDELF_DYNAMIC_PATHS` and `BUNDELF_EXTRA_LIBS` still keep their original paths. As a result:
 
-- A symlink to the original path of a merged binary is broken in the bundle, and the verification step fails. For example, on Alpine, `/usr/libexec/git-core/git-help` is a symlink to `../../bin/git`. Thus you cannot use `BUNDELF_BINARIES="git"` with `BUNDELF_DYNAMIC_PATHS="/usr/libexec/git-core"`.
+- If a symlink in `BUNDELF_DYNAMIC_PATHS` leads to a binary in `BUNDELF_BINARIES`, BundELF makes the symlink lead to the binary in `$BUNDELF_CODE_PATH/bin`.
+- If an application starts a binary by its original path, it does not find the binary in the bundle. Configure the application to use the merged directory. If you cannot, do not set `BUNDELF_MERGE_BINDIRS`.
 - If two binaries have the same filename, the bundle contains only the last one.
 
-If your application needs the original paths, do not set `BUNDELF_MERGE_BINDIRS`. Otherwise, set up the binaries and symlinks manually:
-
-1. List each necessary binary in `BUNDELF_BINARIES`.
-2. Remove the directory that contains the symlinks from `BUNDELF_DYNAMIC_PATHS`.
-3. After you make the bundle, make the necessary symlinks in `$BUNDELF_CODE_PATH/bin`.
-4. If the application looks for its helper programs in a fixed directory, configure it to use the merged directory.
-
-For example, for git on Alpine:
+Some applications look for their helper programs in a fixed directory. When you run such an application, tell it where the directory is in the bundle. For example, for git on Alpine:
 
 ```
-export BUNDELF_BINARIES="git /usr/libexec/git-core/git-remote-http" BUNDELF_CODE_PATH="/opt/bundelf/git" BUNDELF_MERGE_BINDIRS=1
+export BUNDELF_BINARIES="git" BUNDELF_DYNAMIC_PATHS="/usr/libexec/git-core" BUNDELF_CODE_PATH="/opt/bundelf/git" BUNDELF_MERGE_BINDIRS=1
 make-bundelf-bundle.sh --bundle
-ln -s git-remote-http $BUNDELF_CODE_PATH/bin/git-remote-https
 
 # When you run git from the bundle
-GIT_EXEC_PATH=/opt/bundelf/git/bin /opt/bundelf/git/bin/git clone https://...
+GIT_EXEC_PATH=/opt/bundelf/git/usr/libexec/git-core /opt/bundelf/git/bin/git clone https://...
 ```
 
 ## Examples

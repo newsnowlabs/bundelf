@@ -35,23 +35,13 @@ case "${TEST_PHASE:-build}" in
         # Create bundle directory if it doesn't exist
         mkdir -p "$BUNDELF_CODE_PATH"
         
-        if [ -n "$BUNDELF_MERGE_BINDIRS" ]; then
-          # BUNDELF_MERGE_BINDIRS does not keep the original paths, so list each binary (see README.md)
-          export BUNDELF_BINARIES="git $(git --exec-path)/git-remote-http"
-        else
-          export BUNDELF_BINARIES="git"
-          export BUNDELF_DYNAMIC_PATHS="/usr/libexec/git-core /usr/lib/git-core"
-        fi
+        export BUNDELF_BINARIES="git"
+        export BUNDELF_DYNAMIC_PATHS="$(git --exec-path)"
 
         echo "Creating $PRIMARY_BIN bundle in $BUNDELF_CODE_PATH..."
         record_binary_path "$PRIMARY_BIN"
         log_versions git
         make_bundle || exit 1
-
-        if [ -n "$BUNDELF_MERGE_BINDIRS" ]; then
-          # Make the necessary links in the merged directory
-          ln -s git-remote-http "$BUNDELF_CODE_PATH/bin/git-remote-https"
-        fi
         ;;
 
     verify)
@@ -88,6 +78,12 @@ case "${TEST_PHASE:-build}" in
         output=$(GIT_EXEC_PATH="$(dirname "$helper")" "$git_bin" ls-remote https://127.0.0.1:1/ 2>&1) || true
         echo "$output"
         assert "git starts git-remote-https" "grep -q 'unable to access' <<< ${output@Q}"
+
+        # 5. The helpers include many symlinks to git, which must not become copies of it
+        helpers=$(dirname "$helper")
+        assert "symlink to git stays a symlink" "[ -L \"$helpers/git-add\" ]"
+        copies=$(find "$helpers" -type f -size "+$(($(stat -c %s "$git_bin") / 1024 - 1))k" | wc -l)
+        assert "helpers include at most one copy of git" "[ $copies -le 1 ]"
 
         # Print in-container summary and return its status
         status=0
