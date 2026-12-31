@@ -6,7 +6,7 @@
 # Licence: Apache 2.0
 # Authors: Struan Bartlett, NewsNow Labs, NewsNow Publishing Ltd
 # Copyright: (c) authors 2025-2026
-# Version: 1.1.9
+# Version: 1.2.0
 # Git: https://github.com/newsnowlabs/bundelf
 
 # make-bundelf-bundle.sh is used to prepare and package ELF binaries and their
