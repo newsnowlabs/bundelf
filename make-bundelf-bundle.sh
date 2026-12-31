@@ -86,6 +86,13 @@ BUNDELF_CODE_REALPATH=
 # Match the description that 'file' prints after the colon, and not the filename
 DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
 
+is_elf() {
+  local magic
+  # With '-d ""', read stops at a NUL character. It would otherwise skip them, and read all of a large file of NULs.
+  LC_ALL=C IFS= read -r -d '' -n 4 magic <"$1" 2>/dev/null
+  [ "$magic" = $'\x7fELF' ]
+}
+
 append() {
   while read line; do echo "${line}${1}"; done
 }
@@ -97,13 +104,6 @@ is_in_bundle() {
   [ -n "$BUNDELF_CODE_REALPATH" ] || BUNDELF_CODE_REALPATH=$(realpath "$BUNDELF_CODE_PATH")
   REPLY=$(realpath "$1" 2>/dev/null) || REPLY="$1"
   [[ "$REPLY/" = "$BUNDELF_CODE_REALPATH"/* ]]
-}
-
-is_elf() {
-  local magic
-  # With '-d ""', read stops at a NUL character. It would otherwise skip them, and read all of a large file of NULs.
-  LC_ALL=C IFS= read -r -d '' -n 4 magic <"$1" 2>/dev/null
-  [ "$magic" = $'\x7fELF' ]
 }
 
 # Tell whether a file is a program or library, and not another ELF file, such as an object file or a core dump
@@ -413,6 +413,20 @@ verify() {
     echo "WARNING: '$BUNDELF_EXEC_PATH' exists, so verification can use libraries in it instead of those in '$BUNDELF_CODE_PATH'" >&2
   fi
 
+  # A failed build can leave .binelfs, but not .libelfs
+  if ! [ -f "$BUNDELF_CODE_PATH/.binelfs" ] || ! [ -f "$BUNDELF_CODE_PATH/.libelfs" ]; then
+    echo "ERROR: No complete bundle found at '$BUNDELF_CODE_PATH'" >&2
+    exit 1
+  fi
+  if ! [ -s "$BUNDELF_CODE_PATH/.binelfs" ] && ! [ -s "$BUNDELF_CODE_PATH/.libelfs" ]; then
+    # A bundle can hold only files that need no patch, e.g. static programs. The dynamic linker is in every bundle.
+    if [ -z "$(find "$BUNDELF_CODE_PATH/" ! -type d ! -path "*$LD_PATH" ! -path '*/lib/ld' ! -name .binelfs ! -name .libelfs | head -n 1)" ]; then
+      echo "ERROR: The bundle at '$BUNDELF_CODE_PATH' is empty" >&2
+      exit 1
+    fi
+    echo "WARNING: The bundle at '$BUNDELF_CODE_PATH' contains no binaries or libraries that BundELF has patched" >&2
+  fi
+
   # Fast verifications
   _verify_interpreter_paths || final_status=1
   _verify_symlinks || final_status=1
@@ -428,31 +442,71 @@ verify() {
 copy_binaries() {
   # Copy any binaries we require to the install location, outputting their new paths.
 
+  local missing=
   for bin in "$@"
   do
     local file
     file="$(which "$bin")"
+    if [[ -z "$file" && "$bin" = */* && -e "$bin" ]]; then
+      echo "WARNING: Path '$bin' in BUNDELF_BINARIES is not an executable file, and is skipped" >&2
+      continue
+    fi
+
+    if [ -z "$file" ]; then
+      echo "ERROR: Binary '$bin' in BUNDELF_BINARIES not found" >&2
+      missing=1
+      continue
+    fi
+
     local basename
     basename="$(basename "$file")"
 
-    if [ -n "$file" ]; then
-      if [ -z "$BUNDELF_MERGE_BINDIRS" ]; then
-        copy_to_bundle -aL "$file" "$file"
-        echo "$BUNDELF_CODE_PATH$file"
-        COPIED_FILES["$(realpath "$file")"]="$file"
-      else
-        copy_to_bundle -pL "$file" "/bin/$basename"
-        echo "$BUNDELF_CODE_PATH/bin/$basename"
-        COPIED_FILES["$(realpath "$file")"]="/bin/$basename"
-      fi
+    local path
+    if [ -z "$BUNDELF_MERGE_BINDIRS" ]; then
+      path="$file"
+      copy_to_bundle -aL "$file" "$path"
+    else
+      path="/bin/$basename"
+      copy_to_bundle -pL "$file" "$path"
     fi
+    echo "$BUNDELF_CODE_PATH$path"
+    COPIED_FILES["$(realpath "$file")"]="$path"
   done
+
+  [ -z "$missing" ]
 }
 
 scan_extra_libs() {
+  local p file
+
   for p in "$@"
   do
-    find "$p" ! -type d
+    if ! [ -e "$p" ]; then
+      echo "WARNING: Path '$p' in BUNDELF_EXTRA_LIBS does not exist, and is skipped" >&2
+      continue
+    fi
+
+    # Enter a directory that '$p' is a symlink to (find -H) only if the value names '$p': a pattern can match it by accident
+    # With a trailing slash, -L would test what the symlink leads to
+    if [ -L "${p%"${p##*[!/]}"}" ] && [ -d "$p" ] && [[ " $BUNDELF_EXTRA_LIBS " != *[[:space:]]"$p"[[:space:]]* ]]; then
+      echo "WARNING: Path '$p' in BUNDELF_EXTRA_LIBS is a symlink to a directory, and is skipped" >&2
+      continue
+    fi
+
+    # Use a file, and not '< <(find ...)': bash can discard the exit status of that find before 'wait' can read it
+    if ! find -H "$p" ! -type d -print0 >"$TMP/found"; then
+      echo "ERROR: Cannot read all of '$p' in BUNDELF_EXTRA_LIBS" >&2
+      exit 1
+    fi
+
+    while IFS= read -r -d '' file
+    do
+      if [ -f "$file" ]; then
+        echo "$file"
+      else
+        echo "WARNING: Path '$file' in BUNDELF_EXTRA_LIBS does not lead to a file, and is skipped" >&2
+      fi
+    done <"$TMP/found"
   done
 }
 
@@ -758,6 +812,32 @@ replace_symlinks() {
   done
 }
 
+# Tell whether each file and symlink of a directory is in the bundle. Set REPLY to the first that is not, or to the
+# directory if it cannot be read completely.
+is_tree_copied() {
+  local path copy
+  local -a paths
+
+  # As in scan_extra_libs(), use a file, so that the exit status of find is certain
+  find "$1" \( -type f -o -type l \) -print0 >"$TMP/found" || { REPLY="$1"; return 1; }
+  mapfile -d '' paths <"$TMP/found"
+
+  for path in "${paths[@]}"
+  do
+    REPLY="$path"
+    copy="$BUNDELF_CODE_PATH/$path"
+    if ! [ -L "$path" ]; then
+      cmp -s "$path" "$copy" || return 1
+    elif [ -d "$path" ] && [ -d "$copy" ] && ! [ -L "$copy" ]; then
+      # A directory can be in place of a symlink to it, if another input leads through the symlink. It can contain only
+      # some of the files, e.g. only a program in BUNDELF_BINARIES.
+      is_tree_copied "$path/" || return 1
+    else
+      [ "$(readlink "$path")" = "$(readlink "$copy")" ] || return 1
+    fi
+  done
+}
+
 copy_and_scan_for_dynamics() {
   # Find all ELF files that are dynamically linked.
   # - This should include all Theia .node files and spawn-helper, but not statically-linked binaries like 'rg'
@@ -768,7 +848,10 @@ copy_and_scan_for_dynamics() {
   for q in "$@"
   do
     # Skip anything that is not a directory
-    [ -d "$q" ] || continue
+    if ! [ -d "$q" ]; then
+      echo "WARNING: Path '$q' in BUNDELF_DYNAMIC_PATHS is not a directory, and is skipped" >&2
+      continue
+    fi
 
     make_bundle_dir "$(dirname "/$q")"
 
@@ -779,7 +862,12 @@ copy_and_scan_for_dynamics() {
       [ -L "$BUNDELF_CODE_PATH/$dir" ] && make_bundle_dir "/$dir"
     done < <(find "$q" -type d -print0)
 
-    tar cv "$q" 2>/dev/null | tar x -C "$BUNDELF_CODE_PATH/"
+    # tar also fails if two of the paths overlap through a symlink, although all the files are then in the bundle
+    if ! (set -o pipefail; tar c "$q" | tar x -C "$BUNDELF_CODE_PATH/") 2>"$TMP/tar-errors" && ! is_tree_copied "$q"; then
+      cat "$TMP/tar-errors" >&2
+      echo "ERROR: Cannot copy '$REPLY' to the bundle" >&2
+      exit 1
+    fi
 
     # The filenames are separated by NUL characters, because a filename can contain a space
     while IFS= read -r -d '' file
@@ -811,10 +899,15 @@ classify_dynamics() {
 
 write_digest() {
   # Prepare full and unique list of ELF binaries and libs for reference purposes and for checking
-  # Remove what is at the paths already, because an application can have symlinks there
-  rm -f "$BUNDELF_CODE_PATH/.binelfs" "$BUNDELF_CODE_PATH/.libelfs"
-  sort -u $TMP/bins-copied >"$BUNDELF_CODE_PATH/.binelfs"
-  sort -u $TMP/libs-copied-final >"$BUNDELF_CODE_PATH/.libelfs"
+  write_list "$TMP/bins-copied" "$BUNDELF_CODE_PATH/.binelfs" &&
+    write_list "$TMP/libs-copied-final" "$BUNDELF_CODE_PATH/.libelfs"
+}
+
+# Sort a list into a file in the bundle: write_list <list> <file>
+# Remove what is at the path already, because an application can have a symlink there. Give the file its name last, so that
+# a list with that name is always complete.
+write_list() {
+  rm -f "$2.new" "$2" && sort -u "$1" >"$2.new" && mv "$2.new" "$2"
 }
 
 init() {
@@ -849,7 +942,7 @@ all() {
   prepare_code_path
 
   # Copy elf binaries to BUNDELF_CODE_PATH and generate 'bins-copied' list of ELF binaries
-  copy_binaries "${_bins[@]}" >>"$TMP/bins-copied"
+  copy_binaries "${_bins[@]}" >>"$TMP/bins-copied" || exit 1
 
   # Scan for additional dynamic binaries and libs
   copy_and_scan_for_dynamics "${_dynpaths[@]}" >>"$TMP/scanned-dynamics"
@@ -894,14 +987,15 @@ all() {
   # RPATH is set after the interpreter, because it extends a segment over the one that follows it in memory.
   patch_interpreters "$TMP/bins-copied" "$TMP/libs-copied-final"
 
-  # Write a summary of binaries and libraries to BUNDELF_CODE_PATH
-  write_digest
-
   # Copy LD and create convenience symlink to ld
   copy_to_bundle -L "$LD_PATH" "$LD_PATH"
   make_bundle_dir "/lib"
   rm -f "$BUNDELF_CODE_PATH/lib/ld" # 'ln -f' would make the symlink inside a directory that this leads to
-  ln -s "$(echo "$LD_PATH" | sed -r 's|^/lib/|./|')" "$BUNDELF_CODE_PATH/lib/ld"
+  ln -s "$(echo "$LD_PATH" | sed -r 's|^/lib/|./|')" "$BUNDELF_CODE_PATH/lib/ld" || exit 1
+
+  # Write a summary of binaries and libraries to BUNDELF_CODE_PATH. Do this last, because it shows that the bundle is
+  # complete.
+  write_digest || exit 1
 }
 
 # Run with --verify in the distribution that made the bundle, and with the bundle at the path where it was made, to check

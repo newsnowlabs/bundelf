@@ -56,9 +56,9 @@ BundELF is controlled through the following environment variables:
 
 - `BUNDELF_CODE_PATH` - [mandatory] the bundle location, a path where binaries and libraries will be copied to e.g. `/opt/bundle/mybundle`. The path must be absolute, and cannot be `/`. The directory must be empty, or not exist. If it contains a file, such as an earlier bundle, BundELF stops with an error.
 - `BUNDELF_EXEC_PATH` - [optional] the path where binaries and libraries will be _executed from_ (defaults to `BUNDELF_CODE_PATH`) - useful where you are building the bundle at one location and intend to copy or mount it at another location (`BUNDELF_EXEC_PATH`) before executing. The path must be absolute.
-- `BUNDELF_BINARIES` - [optional] list of specific binaries to be scanned and copied e.g. `"busybox ip bash /path/to/myapp"`
-- `BUNDELF_DYNAMIC_PATHS` - [optional] list optional additional paths (e.g. Node application trees) to be scanned and copied e.g. `/usr/src/myapp`
-- `BUNDELF_EXTRA_LIBS` - [optional] list extra library paths to be scanned and copied (e.g. `/usr/lib/xtables /usr/libexec/coreutils /usr/lib/qemu/*.so`)
+- `BUNDELF_BINARIES` - [optional] list of specific binaries to be scanned and copied e.g. `"busybox ip bash /path/to/myapp"`. If a binary does not exist, BundELF stops with an error. If a path is not an executable file, BundELF skips it with a warning. If a binary is also in `BUNDELF_DYNAMIC_PATHS`, list its real path, and not a path through a symlink.
+- `BUNDELF_DYNAMIC_PATHS` - [optional] list optional additional paths (e.g. Node application trees) to be scanned and copied e.g. `/usr/src/myapp`. If a path is not a directory, BundELF skips it with a warning.
+- `BUNDELF_EXTRA_LIBS` - [optional] list extra library paths to be scanned and copied (e.g. `/usr/lib/xtables /usr/libexec/coreutils /usr/lib/qemu/*.so`). If a path does not exist, or is a broken symlink, BundELF skips it with a warning. If a pattern matches a symlink to a directory, BundELF also skips the symlink with a warning. To include that directory, list its path.
 - `BUNDELF_MERGE_BINDIRS` - [optional] set to non-empty, makes specified binaries be copied to `$BUNDELF_CODE_PATH/bin`. For the limitations, see [Merged binary directories](#merged-binary-directories).
 - `BUNDELF_LIBPATH_TYPE` - [optional] set to `absolute` or `relative` (the default) to determine how ELF RPATHs are calculated
 - `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` - [optional] list of extra system library paths to be added to the RPATH
@@ -71,7 +71,7 @@ N.B. A `BUNDELF_EXEC_PATH` of `/` is for a bundle that is used as a root directo
 
 N.B. Do not use a colon or a non-ASCII character in the name of a binary or library in `BUNDELF_DYNAMIC_PATHS`, because BundELF can then stop with an error. Spaces are permitted.
 
-N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided.
+N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided. If the bundle would be empty, BundELF stops with an error. If the bundle contains files, but no binaries or libraries to patch, BundELF prints a warning.
 
 ### Merged binary directories
 
@@ -101,7 +101,7 @@ docker run --rm -it -v "$PWD:/bundelf:ro" alpine
 
 # Run these in the container
 apk add nodejs busybox bash git curl file patchelf
-export BUNDELF_BINARIES="node busybox curl bash git /usr/libexec/git-core/git /usr/libexec/git-core/" BUNDELF_CODE_PATH="/opt/bundelf/myappbundle"
+export BUNDELF_BINARIES="node busybox curl bash git" BUNDELF_DYNAMIC_PATHS="/usr/libexec/git-core" BUNDELF_CODE_PATH="/opt/bundelf/myappbundle"
 /bundelf/make-bundelf-bundle.sh --bundle
 ```
 

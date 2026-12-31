@@ -35,6 +35,7 @@ tests/
 │   ├── 13-library-symlinks.sh         # Libraries and programs that symlinks lead to
 │   ├── 14-unusual-filenames.sh        # Paths with spaces, percent signs or punctuation
 │   ├── 15-parallel-scan.sh            # Several ldd processes at the same time
+│   ├── 16-missing-inputs.sh           # Inputs that do not exist
 │   └── 17-node-modules.sh             # Node, with native modules
 └── run-tests.sh                       # Main test runner
 ```
@@ -79,6 +80,12 @@ tests/
 - The script identifies programs by their contents, even if their paths contain "dynamically linked" or end in `.o`.
 - Paths that contain `.`, `..` or a symlink to a directory get correct RPATHs.
 - The script finds all libraries when the outputs of several ldd processes overlap in time.
+- The script stops if a binary does not exist, and warns if another input does not exist.
+- The script skips a broken symlink in `BUNDELF_EXTRA_LIBS`, and warns.
+- A pattern in `BUNDELF_EXTRA_LIBS` does not include a directory through a symlink.
+- `--verify` fails if there is no bundle, if the bundle is empty, or if a failed build left an incomplete list.
+- The script gives a warning if a bundle contains nothing to patch.
+- The script stops if tar or cp does not copy a file completely, or if find cannot read a directory.
 
 ## What the tests do not cover
 
