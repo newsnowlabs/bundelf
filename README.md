@@ -93,6 +93,26 @@ make-bundelf-bundle.sh --bundle
 GIT_EXEC_PATH=/opt/bundelf/git/usr/libexec/git-core /opt/bundelf/git/bin/git clone https://...
 ```
 
+### Verification
+
+After BundELF makes a bundle, it verifies the bundle. To verify a bundle again, run `make-bundelf-bundle.sh --verify` with the same environment variables. Do this in the distribution that made the bundle, and with the bundle still at `BUNDELF_CODE_PATH`. `--verify` does not support any other distribution or location.
+
+BundELF does not patch or verify a file for another processor architecture. It copies the file unchanged, and prints a message that starts with `SKIPPED` when it makes the bundle.
+
+BundELF prints one of these results for each other file:
+
+- `GOOD`: BundELF found no problem.
+- `BAD`: The bundle has a fault, and verification fails. For example, a library that a binary needs is missing or is outside the bundle, or a symlink is broken.
+- `WARNING`: BundELF cannot load a library, because the bundle does not have all that the library needs. The library can be an optional plugin, so verification does not fail. If your application uses the library, install what is missing and make the bundle again.
+
+Verification does not run the binaries, and it has these limits:
+
+- Verification does not report a symbol that is missing from a library. If a library has the correct name but the wrong contents, a binary can pass verification and still fail to start. To test a binary, run it in each distribution where you will use it.
+- If `BUNDELF_DYNAMIC_PATHS` contains a symlink that is broken on the build system, verification fails, even if your application does not use the symlink. To prevent this, install the file that the symlink leads to, or remove the symlink before you make the bundle.
+- If a binary loads a library by its name while it runs, verification does not check that the library is in the bundle. If the library is not there, the dynamic linker searches the library directories of the host. If the host has the library, the binary uses it, and can fail. To prevent this, add the library to `BUNDELF_EXTRA_LIBS`.
+
+If a bundle was made on a distribution that uses musl, such as Alpine, unset `LD_LIBRARY_PATH` before you run a binary from the bundle. The dynamic linker of musl searches the directories in `LD_LIBRARY_PATH` before those in the bundle, so the binary can otherwise use a library of the host.
+
 ## Examples
 
 ```
