@@ -113,6 +113,17 @@ case "${TEST_PHASE:-build}" in
         assert "missing library of a plugin gives a warning" "grep -A1 '/plugin.so ... WARNING' <<< ${output@Q} | grep 'libbundelf-missing.so.1' >/dev/null"
         assert "missing library of a plugin is permitted" "verify_bundle"
 
+        # A damaged copy of a library that the loader can read on the build system
+        head -c 9000 /tmp/plugin >"$plugin"
+        assert "damaged plugin is reported" "! verify_bundle"
+
+        # A file with only the debugging information of a library. glibc's loader refuses it.
+        cp -p /usr/lib/bundelf-test/plugin.so /tmp/original-plugin
+        objcopy --only-keep-debug "$lib" /usr/lib/bundelf-test/plugin.so
+        cp /usr/lib/bundelf-test/plugin.so "$plugin"
+        assert "file of debugging information is permitted" "verify_bundle"
+        cp -p /tmp/original-plugin /usr/lib/bundelf-test/plugin.so
+
         # Libraries that the dynamic linker finds outside the bundle
         cp -L "$lib" "/usr/lib/libbundelf custom.so"
         cp -p /tmp/plugin "$plugin"

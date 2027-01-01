@@ -88,9 +88,11 @@ export BUNDELF_DYNAMIC_PATHS="/opt/myapp" BUNDELF_EXTRA_SYSTEM_LIB_PATHS="/opt/m
 make-bundelf-bundle.sh --bundle
 ```
 
-Give the real path of each directory, and not a path through a symlink. If the application is in `/usr` or `/lib`, `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` is usually not necessary.
+Give the real path of each directory, and not a path through a symlink. If a launcher of the application sets `LD_LIBRARY_PATH`, set the same value when you make the bundle. Otherwise, verification can fail, because BundELF does not know which libraries the application uses.
 
-Each binary in the bundle searches the directories in `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` first. If two binaries need different libraries with the same name, make a bundle for each binary.
+If the application is in `/usr` or `/lib`, `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` is usually not necessary. If the application has a library directory that you must add, verification prints its name. If a program does not find its libraries, verification fails. If a plugin does not find its libraries, verification only gives a warning.
+
+Each binary in the bundle searches the directories in `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` first. If two programs need different libraries with the same name, verification fails. In that case, make a bundle for each program. If a program and its own plugin need different libraries with the same name, BundELF cannot bundle them.
 
 ### Merged binary directories
 
@@ -121,13 +123,20 @@ BundELF does not patch or verify a file for another processor architecture. It c
 BundELF prints one of these results for each other file:
 
 - `GOOD`: BundELF found no problem.
-- `BAD`: The bundle has a fault, and verification fails. For example, a library that a binary needs is missing or is outside the bundle, or a symlink is broken.
-- `WARNING`: BundELF cannot load a library, because the bundle does not have all that the library needs. The library can be an optional plugin, so verification does not fail. If your application uses the library, install what is missing and make the bundle again.
+- `BAD`: The bundle has a fault, and verification fails. For example, a library that a program needs is missing, a binary loads a library outside the bundle, a program loads another library than its original does, or a symlink is broken.
+- `WARNING`: A library might not work. The dynamic linker cannot load it, or it loads another library than its original does. Verification does not fail, because BundELF does not know if a program uses the library, or which libraries that program provides.
+
+If there are warnings, verification prints the number of libraries at the end. If your application uses one of these libraries:
+
+- If verification prints directories to add to `BUNDELF_EXTRA_SYSTEM_LIB_PATHS`, add them and make the bundle again.
+- If a library is missing from the build system, install it and make the bundle again.
+- Test the application in the bundle.
 
 Verification does not run the binaries, and it has these limits:
 
 - Verification does not report a symbol that is missing from a library. If a library has the correct name but the wrong contents, a binary can pass verification and still fail to start. To test a binary, run it in each distribution where you will use it.
 - If `BUNDELF_DYNAMIC_PATHS` contains a symlink that is broken on the build system, verification fails, even if your application does not use the symlink. To prevent this, install the file that the symlink leads to, or remove the symlink before you make the bundle.
+- If you run `--verify` separately, BundELF does not compare these files with their originals: a binary in a merged binary directory, and a file from a relative path in `BUNDELF_DYNAMIC_PATHS`. `--bundle` compares them.
 - If a binary loads a library by its name while it runs, verification does not check that the library is in the bundle. If the library is not there, the dynamic linker searches the library directories of the host. If the host has the library, the binary uses it, and can fail. To prevent this, add the library to `BUNDELF_EXTRA_LIBS`.
 
 If a bundle was made on a distribution that uses musl, such as Alpine, unset `LD_LIBRARY_PATH` before you run a binary from the bundle. The dynamic linker of musl searches the directories in `LD_LIBRARY_PATH` before those in the bundle, so the binary can otherwise use a library of the host.

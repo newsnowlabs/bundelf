@@ -51,6 +51,7 @@ tests/
 - Each directory in the RPATH of each file is correct for `BUNDELF_LIBPATH_TYPE`.
 - No symlink in the bundle is broken, or leads to a program or library outside the bundle.
 - Each library dependency resolves to a file in the bundle.
+- Each program loads copies of the libraries that its original loads on the build system. If a library does not, the script gives a warning.
 
 ## What the tests check
 
@@ -62,7 +63,10 @@ tests/
 - Python loads extension modules from the bundle.
 - Globs and multi-line values in the input variables are expanded.
 - `--verify` reports a missing or damaged dynamic linker, a missing symbol version, an unsupported relocation on musl, a missing library that a program needs, and a library outside the bundle.
-- `--verify` gives only a warning if a library that no program needs cannot be loaded.
+- `--verify` gives only a warning if the dynamic linker cannot load a library, or if a library loads another library than its original does.
+- `--verify` prints the number of these warnings, and the directories to add to `BUNDELF_EXTRA_SYSTEM_LIB_PATHS`.
+- `--verify` reports a damaged plugin.
+- If `LD_LIBRARY_PATH` names the library directory of an application during the build, verification accepts the library.
 - `--verify` reports a program or library that is not in the lists of files that the script patched.
 - `--verify` reports an RPATH if any of its directories is outside the bundle.
 - If the build system has several dynamic linkers, the script uses the one that bash uses.
@@ -89,6 +93,7 @@ tests/
 - Paths that contain `.`, `..` or a symlink to a directory get correct RPATHs.
 - A static program in `BUNDELF_BINARIES` is copied unchanged.
 - A program uses the library in a directory in `BUNDELF_EXTRA_SYSTEM_LIB_PATHS`, if the bundle also has a library of the system with the same name.
+- `--bundle` reports a program that loads another library than its original does, also if `BUNDELF_DYNAMIC_PATHS` contains a relative path.
 - The script finds all libraries when the outputs of several ldd processes overlap in time.
 - The script stops if a binary does not exist, and warns if another input does not exist.
 - The script skips a broken symlink in `BUNDELF_EXTRA_LIBS`, and warns.

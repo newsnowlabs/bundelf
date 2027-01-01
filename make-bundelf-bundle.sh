@@ -68,11 +68,18 @@ BUNDELF_EXEC_PATH="${BUNDELF_EXEC_PATH:-$BUNDELF_CODE_PATH}"
 # build system and the path in the bundle
 declare -A COPIED_FILES
 
+# For each file from BUNDELF_BINARIES or BUNDELF_DYNAMIC_PATHS, the path that it was copied from. The key is its path in the
+# bundle, without BUNDELF_CODE_PATH.
+declare -A ORIGINALS
+
 # Whether to use absolute or relative paths for RPATH
 BUNDELF_LIBPATH_TYPE="${BUNDELF_LIBPATH_TYPE:-relative}"
 
 # The resolved BUNDELF_CODE_PATH, which is_in_bundle() sets. Ignore any value from the environment.
 BUNDELF_CODE_REALPATH=
+
+# Directories for the libraries of the system, and not for those of one application
+SYSTEM_LIB_DIR='^/(usr/(local/)?)?lib(64)?(/[^/]*-linux-[^/]*)?$'
 
 # Match the description that 'file' prints after the colon, and not the filename
 DYNAMICALLY_LINKED='^[^:]*:.*dynamically linked'
@@ -362,16 +369,105 @@ is_dependency_in_bundle() {
   [ "$REPLY" = "in-bundle" ]
 }
 
+# Set REPLY to an absolute path without the '.', '..' and repeated slashes that an input variable can contain
+clean_path() {
+  local component
+  local -a components
+
+  REPLY=
+  IFS=/ read -r -d '' -a components < <(printf '%s/\0' "$1")
+  for component in "${components[@]}"; do
+    case "$component" in
+      "" | .) ;;
+      ..) REPLY="${REPLY%/*}" ;;
+      *) REPLY="$REPLY/$component" ;;
+    esac
+  done
+}
+
+# Set REPLY to the path on the build system that a file in the bundle was copied from, or to nothing if it is not known
+find_original() {
+  clean_path "${1#"$BUNDELF_CODE_PATH"}"
+  if [ -n "${ORIGINALS["$REPLY"]}" ]; then
+    REPLY="${ORIGINALS["$REPLY"]}"
+  elif [ -n "$BUNDELF_MERGE_BINDIRS" ] && [ "$(dirname "$REPLY")" = /bin ]; then
+    REPLY= # With --verify, the original of a program in a merged directory is not known
+  fi
+  [ -f "$REPLY" ] || REPLY=
+}
+
+# Run the dynamic linker of the build system on a file, and set these variables of the caller:
+# - originals: for each library that the linker finds, its path
+# - original_status: the exit status of the linker
+load_original() {
+  local line
+  local -a options=()
+
+  # If the linker does not find all the libraries, glibc's '--list' outputs none, but LD_TRACE_LOADED_OBJECTS outputs the
+  # others. musl's linker ignores that variable, and would run a program if it did not have the option.
+  [[ "$LD_PATH" = */ld-musl-* ]] && options=(--list)
+
+  # Resolve the path first, because $ORIGIN in an RPATH is the directory of the path that the dynamic linker is given
+  {
+    LD_TRACE_LOADED_OBJECTS=1 "$LD_PATH" "${options[@]}" "$(realpath "$1")" >"$TMP/original-output"
+    original_status=$?
+  } 2>/dev/null
+
+  while IFS= read -r line; do
+    originals["${line%% => *}"]="${line#* => }"
+  done < <(sed -nr 's/^\s*(.* => \/.*) \(0x[0-9a-f]+\)$/\1/p' "$TMP/original-output")
+}
+
+# Tell whether a file in the bundle is a program. Some libraries also have an interpreter, e.g. those of glibc.
+is_program() {
+  ! [[ "$1" =~ \.so(\.[^/]*)?$ ]] &&
+    { grep -qxF -- "$1" "$BUNDELF_CODE_PATH/.binelfs" || patchelf --print-interpreter "$1" >/dev/null 2>&1; }
+}
+
+# Add the directory of a library on the build system to 'library_dirs' of the caller, if it is a directory of an application
+# that BUNDELF_EXTRA_SYSTEM_LIB_PATHS does not contain
+add_library_dir() {
+  local dir extra
+
+  dir=$(realpath "$(dirname "$1")")
+  [[ "$dir" =~ $SYSTEM_LIB_DIR ]] && return
+  for extra in $BUNDELF_EXTRA_SYSTEM_LIB_PATHS; do
+    [ "$(realpath "$extra" 2>/dev/null)" = "$dir" ] && return
+  done
+  library_dirs["$dir"]=1
+}
+
+# Set REPLY to the path of a library in the bundle, if it is not a copy of a library on the build system, and otherwise to
+# nothing. Compare the files of the build system, because patchelf changes those in the bundle.
+# This uses and sets 'comparisons' of the caller, because many files need the same libraries.
+find_difference() {
+  local path key="$1|$2"
+
+  if [ -z "${comparisons["$key"]}" ]; then
+    comparisons["$key"]="same"
+    to_code_path "$1"
+    if is_in_bundle "$REPLY"; then
+      path="$REPLY"
+      find_original "$BUNDELF_CODE_PATH${path#"$BUNDELF_CODE_REALPATH"}"
+      if [ -n "$REPLY" ] && ! cmp -s "$REPLY" "$2"; then comparisons["$key"]="$path"; fi
+    fi
+  fi
+  REPLY="${comparisons["$key"]}"
+  [ "$REPLY" != "same" ] || REPLY=
+}
+
 _verify_library_resolution() {
   # Check that all dynamic library dependencies are correctly being resolved to versions stored within BUNDELF_CODE_PATH.
-  # A library that the dynamic linker cannot load on its own gives a warning only: it can be an optional plugin, whose
-  # dependencies the build system does not have. If a program needs the library to start, the check of the program fails.
+  # Compare each file with its original. A program must find the same libraries as its original. A library gives a warning only,
+  # because the dynamic linker does not know the program that loads it: the program can find other libraries through its own
+  # RPATH, or not use the library, e.g. an optional plugin whose dependencies the build system does not have.
+  # Count the warnings in 'library_warnings' of the caller.
   # Returns 0 if all OK, 1 if any problems found
   local status=0
-  local lib list_status name path line unresolved_symbols
+  local lib list_status name path line unresolved_symbols original original_status different
   local dir library_path
-  local -a problems unloadable rpath_dirs loader_options
-  local -A dependencies
+  local -a problems unloadable differences rpath_dirs loader_options
+  local -A dependencies originals comparisons
   echo "Verifying library resolution..." >&2
 
   # bash runs a file that is not a program, e.g. an empty file, as a script, which can exit with status 0
@@ -402,11 +498,19 @@ _verify_library_resolution() {
     # Keep the two streams apart: stdout lists the dependencies, and stderr holds the errors
     # The outer redirection discards the message that bash prints if the loader crashes.
     {
-      "$BUNDELF_CODE_PATH$LD_PATH" "${loader_options[@]}" --list "$lib" >"$TMP/loader-output" 2>"$TMP/loader-errors"
+      # An application's launcher on the build system can need LD_LIBRARY_PATH, but the bundle must not
+      LD_LIBRARY_PATH='' "$BUNDELF_CODE_PATH$LD_PATH" "${loader_options[@]}" --list "$lib" >"$TMP/loader-output" 2>"$TMP/loader-errors"
       list_status=$?
     } 2>/dev/null
 
     is_in_bundle "$lib" || problems+=("- $REPLY is outside the bundle")
+
+    originals=()
+    original_status=0
+    differences=()
+    find_original "$lib"
+    original="$REPLY"
+    [ -z "$original" ] || load_original "$original"
 
     # Dependencies that resolve to a path outside the bundle, from lines such as 'libz.so.1 => /lib/libz.so.1 (0x7f...)'.
     # glibc's loader prints only the path, with no arrow, if a file names its dependency by a path.
@@ -419,6 +523,16 @@ _verify_library_resolution() {
       esac
       path=${path% (0x*}
       is_dependency_in_bundle "$path" || problems+=("- $REPLY${name:+ $name}")
+
+      # The file must load a copy of the library that its original loads, and not another one with the same name
+      if [ -n "$name" ] && [ -n "${originals["$name"]}" ]; then
+        find_difference "$path" "${originals["$name"]}"
+        different="$REPLY"
+        if [ -n "$different" ]; then
+          differences+=("- $name is '$different', but the original file loads '${originals["$name"]}'")
+          add_library_dir "${originals["$name"]}"
+        fi
+      fi
     done <"$TMP/loader-output"
 
     # Libraries and symbol versions that the loader cannot find. musl's loader names every missing library, and glibc's
@@ -435,17 +549,30 @@ _verify_library_resolution() {
     # Any other loader failure. Unresolved symbols are permitted, because plugins (e.g. '.node' files and
     # QEMU modules) use symbols that the program that loads them provides.
     if [ "$list_status" -ne 0 ] && [ ${#problems[@]} -eq 0 ] && [ ${#unloadable[@]} -eq 0 ] && [ -z "$unresolved_symbols" ]; then
-      problems+=("- loader exit status $list_status: $(cat "$TMP/loader-output" "$TMP/loader-errors")")
+      line="- loader exit status $list_status: $(cat "$TMP/loader-output" "$TMP/loader-errors")"
+      # The loader can also refuse the original, e.g. a file that contains only debugging information
+      if [ "$original_status" -ne 0 ]; then unloadable+=("$line"); else problems+=("$line"); fi
     fi
 
-    if [ ${#problems[@]} -gt 0 ] ||
-       { [ ${#unloadable[@]} -gt 0 ] && grep -qxF -- "$lib" "$BUNDELF_CODE_PATH/.binelfs"; }; then
+    if [ ${#unloadable[@]} -gt 0 ]; then
+      for path in "${originals[@]}"; do add_library_dir "$path"; done
+    fi
+    if [ $((${#unloadable[@]} + ${#differences[@]})) -gt 0 ] && is_program "$lib"; then
+      problems+=("${unloadable[@]}" "${differences[@]}")
+    fi
+
+    if [ ${#problems[@]} -gt 0 ]; then
       status=1
       echo "BAD" >&2
-      printf '%s\n' "${problems[@]}" "${unloadable[@]}"
+      printf '%s\n' "${problems[@]}"
     elif [ ${#unloadable[@]} -gt 0 ]; then
-      echo "WARNING: this library cannot be loaded, because the bundle does not have all that it needs" >&2
+      library_warnings=$((library_warnings + 1))
+      echo "WARNING: this library cannot be loaded" >&2
       printf '%s\n' "${unloadable[@]}" >&2
+    elif [ ${#differences[@]} -gt 0 ]; then
+      library_warnings=$((library_warnings + 1))
+      echo "WARNING: this library can load another library than its original does" >&2
+      printf '%s\n' "${differences[@]}" >&2
     else
       echo "GOOD" >&2
     fi
@@ -454,7 +581,8 @@ _verify_library_resolution() {
 }
 
 verify() {
-  local final_status=0
+  local final_status=0 library_warnings=0
+  local -A library_dirs
 
   # Deduce BUNDELF_CODE_PATH from this script's execution path, when needed.
   [ -z "$BUNDELF_CODE_PATH" ] && BUNDELF_CODE_PATH=$(realpath "$(dirname "$0")/..")
@@ -488,6 +616,13 @@ verify() {
 
   if [ $final_status -eq 0 ]; then
     echo "All verifications passed successfully." >&2
+  fi
+  if [ $library_warnings -gt 0 ]; then
+    echo "WARNING: $library_warnings of the libraries might not work. See 'Verification' in README.md." >&2
+  fi
+  if [ ${#library_dirs[@]} -gt 0 ]; then
+    echo "The bundle does not find all the libraries of the application. Add these directories to" \
+      "BUNDELF_EXTRA_SYSTEM_LIB_PATHS: ${!library_dirs[*]}" >&2
   fi
   exit $final_status
 }
@@ -527,6 +662,7 @@ copy_binaries() {
       echo "$BUNDELF_CODE_PATH$path"
     fi
     COPIED_FILES["$(realpath "$file")"]="$path"
+    ORIGINALS["$path"]="$file"
   done
 
   [ -z "$missing" ]
@@ -949,6 +1085,8 @@ classify_dynamics() {
   while IFS= read -r line
   do
     path="${line%%:*}"
+    clean_path "/$path"
+    ORIGINALS["$REPLY"]="$path"
     path="$BUNDELF_CODE_PATH/${path#/}"
     if [[ "$line" = *:*", interpreter "* ]]; then
       echo "$path" >>"$TMP/bins-copied"
