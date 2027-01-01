@@ -82,6 +82,7 @@ tests/
 - Programs and libraries whose paths contain spaces or percent signs are patched, in a bundle whose path contains punctuation.
 - The script identifies programs by their contents, even if their paths contain "dynamically linked" or end in `.o`.
 - Paths that contain `.`, `..` or a symlink to a directory get correct RPATHs.
+- A static program in `BUNDELF_BINARIES` is copied unchanged.
 - The script finds all libraries when the outputs of several ldd processes overlap in time.
 - The script stops if a binary does not exist, and warns if another input does not exist.
 - The script skips a broken symlink in `BUNDELF_EXTRA_LIBS`, and warns.

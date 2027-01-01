@@ -304,7 +304,9 @@ remove_foreign_files() {
   mv "$TMP/native" "$TMP/libs-copied-final"
 
   # 'libs-copied-final' includes the files in 'bins-copied'
-  grep -xFf "$TMP/bins-copied" "$TMP/libs-copied-final" >"$TMP/native"
+  # BusyBox's 'grep -f' outputs every line if 'bins-copied' is empty, e.g. for a static program with plugins
+  : >"$TMP/native"
+  [ ! -s "$TMP/bins-copied" ] || grep -xFf "$TMP/bins-copied" "$TMP/libs-copied-final" >"$TMP/native"
   mv "$TMP/native" "$TMP/bins-copied"
 }
 
@@ -464,7 +466,7 @@ verify() {
 }
 
 copy_binaries() {
-  # Copy any binaries we require to the install location, outputting their new paths.
+  # Copy any binaries we require to the install location, outputting the new paths of those to patch.
 
   local missing=
   for bin in "$@"
@@ -493,7 +495,10 @@ copy_binaries() {
       path="/bin/$basename"
       copy_to_bundle -pL "$file" "$path"
     fi
-    echo "$BUNDELF_CODE_PATH$path"
+    # A static program needs no patch. Any other file that is not dynamically linked makes patchelf fail, which names it.
+    if ! is_elf "$file" || [[ "$(file -bL "$file")" = *"dynamically linked"* ]]; then
+      echo "$BUNDELF_CODE_PATH$path"
+    fi
     COPIED_FILES["$(realpath "$file")"]="$path"
   done
 

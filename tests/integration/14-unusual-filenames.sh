@@ -28,7 +28,7 @@ case "${TEST_PHASE:-build}" in
 
         log_versions file
         # The programs with unusual names are copies of one program
-        PERMITTED_COPIES='usr/src/names/my app/(my file|100%s)|(usr/src|bin)/dotted|words/dynamically linked/prog.o'
+        PERMITTED_COPIES='usr/src/names/my app/(my file|100%s)|(usr/src|bin)/dotted|words/dynamically linked/(prog.o|static)|(usr/src|bin)/static'
         export BUNDELF_DYNAMIC_PATHS="/usr/src/names"
         make_bundle || exit 1
 
@@ -40,10 +40,19 @@ case "${TEST_PHASE:-build}" in
         ld -o "$words/static" /tmp/static.o
         cp "$(command -v file)" "$words/prog.o"
 
+        # A static program in BUNDELF_BINARIES
+        cp "$words/static" /usr/src/static
+
         # The paths of these files contain '..' and '.'. The script's verification finds a wrong RPATH.
         cp "$(command -v file)" /usr/src/dotted
         cd /usr/src
-        BUNDELF_CODE_PATH="$BUNDELF_CODE_PATH-2" BUNDELF_BINARIES="/usr/lib/../src/dotted" BUNDELF_DYNAMIC_PATHS="./words" make_bundle || exit 1
+        BUNDELF_CODE_PATH="$BUNDELF_CODE_PATH-2" BUNDELF_BINARIES="/usr/lib/../src/dotted /usr/src/static" BUNDELF_DYNAMIC_PATHS="./words" make_bundle || exit 1
+        static="$BUNDELF_CODE_PATH-2/usr/src/static"
+        [ -z "$BUNDELF_MERGE_BINDIRS" ] || static="$BUNDELF_CODE_PATH-2/bin/static"
+        assert "static program is unchanged" "cmp /usr/src/static \"$static\""
+
+        # A bundle with a static program and a library, but no program that needs a patch
+        BUNDELF_CODE_PATH="$BUNDELF_CODE_PATH-3" BUNDELF_BINARIES="/usr/src/static" BUNDELF_DYNAMIC_PATHS="" BUNDELF_EXTRA_LIBS="$(ldd "$(command -v file)" | awk '$1 == "libmagic.so.1" { print $3 }')" make_bundle || exit 1
         ;;
 
     verify)
