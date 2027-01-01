@@ -71,15 +71,6 @@ declare -A COPIED_FILES
 # Whether to use absolute or relative paths for RPATH
 BUNDELF_LIBPATH_TYPE="${BUNDELF_LIBPATH_TYPE:-relative}"
 
-# Determine LD filepath, which is architecture-dependent:
-# e.g. ld-musl-aarch64.so.1 (linux/arm64), ld-musl-armhf.so.1 (linux/arm/v7), ld-musl-x86_64.so.1 (linux/amd64)
-#   or ld-linux-aarch64.so.1 (linux/arm64), ld-linux-armhf.so.3 (linux/arm/v7), ld-linux-x86-64.so.2 (linux/amd64)
-LD_PATH=$(ls -1 /lib/ld-musl-* /lib/*-linux-*/ld-linux-*.so.* 2>/dev/null | head -n 1)
-if [ -z "$LD_PATH" ]; then
-  echo "ERROR: No dynamic linker found in /lib (ld-musl-* or ld-linux-*.so.*)" >&2
-  exit 1
-fi
-
 # The resolved BUNDELF_CODE_PATH, which is_in_bundle() sets. Ignore any value from the environment.
 BUNDELF_CODE_REALPATH=
 
@@ -256,6 +247,34 @@ _verify_symlinks() {
   done < <(find "$BUNDELF_CODE_PATH/" -type l) # The slash is needed if BUNDELF_CODE_PATH is a symlink
 
   return $status
+}
+
+# Set LD_PATH to the dynamic linker to copy, which is architecture-dependent:
+# e.g. ld-musl-aarch64.so.1 (linux/arm64), ld-musl-armhf.so.1 (linux/arm/v7), ld-musl-x86_64.so.1 (linux/amd64)
+#   or ld-linux-aarch64.so.1 (linux/arm64), ld-linux-armhf.so.3 (linux/arm/v7), ld-linux-x86-64.so.2 (linux/amd64)
+# A system can have several, e.g. from Debian's 'musl' package or for another architecture. Use the one that bash uses, if
+# bash is not static.
+find_dynamic_linker() {
+  local interpreter path
+  local -a paths=()
+
+  interpreter=$(patchelf --print-interpreter "$BASH" 2>/dev/null)
+
+  for path in /lib/ld-musl-* /lib/*-linux-*/ld-linux-*.so.*
+  do
+    [ -e "$path" ] || continue
+    paths+=("$path")
+    if [ "${path##*/}" = "${interpreter##*/}" ]; then
+      LD_PATH="$path"
+      return 0
+    fi
+  done
+
+  if [ ${#paths[@]} -ne 1 ]; then
+    echo "ERROR: Cannot tell which dynamic linker to use. '$BASH' uses '$interpreter', and /lib contains: ${paths[*]:-none}" >&2
+    return 1
+  fi
+  LD_PATH="${paths[0]}"
 }
 
 # Output the class, byte order and processor architecture in the header of an ELF file
@@ -923,6 +942,8 @@ init() {
 
   # Initialise. The name of the directory must be hard to guess, because another user could put symlinks at a known path.
   TMP=$(mktemp -d /tmp/bundelf.XXXXXXXXXX) || return 1
+
+  find_dynamic_linker
 }
 
 all() {

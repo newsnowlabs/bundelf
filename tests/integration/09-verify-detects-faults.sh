@@ -31,6 +31,9 @@ case "${TEST_PHASE:-build}" in
         printf '\363\000' | dd of=/usr/lib/bundelf-test/foreign.so bs=1 seek=18 conv=notrunc 2>/dev/null
         plugin="$BUNDELF_CODE_PATH/usr/lib/bundelf-test/plugin.so"
 
+        # Another dynamic linker, whose name is before that of the real one in alphabetical order
+        cp /usr/lib/bundelf-test/foreign.so /lib/ld-musl-a.so.1
+
         log_versions bash
         export BUNDELF_BINARIES="bash"
         export BUNDELF_EXTRA_LIBS="/usr/lib/bundelf-test"
@@ -40,6 +43,8 @@ case "${TEST_PHASE:-build}" in
 
         assert "library for another architecture is skipped" "grep \"SKIPPED: '.*/foreign.so'\" /tmp/make-bundle.log >/dev/null"
         assert "library for another architecture is unchanged" "cmp /usr/lib/bundelf-test/foreign.so \"$BUNDELF_CODE_PATH/usr/lib/bundelf-test/foreign.so\""
+
+        assert "only the dynamic linker that bash uses is in the bundle" "[ ! -e \"$BUNDELF_CODE_PATH/lib/ld-musl-a.so.1\" ]"
 
         assert "good bundle passes" "verify_bundle"
 

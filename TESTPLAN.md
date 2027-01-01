@@ -61,6 +61,7 @@ tests/
 - Globs and multi-line values in the input variables are expanded.
 - `--verify` reports a missing or damaged dynamic linker, a missing symbol version, an unsupported relocation on musl, a missing library that a program needs, and a library outside the bundle.
 - `--verify` gives only a warning if a library that no program needs cannot be loaded.
+- If the build system has several dynamic linkers, the script uses the one that bash uses.
 - A library for another processor architecture is copied unchanged, with a message.
 - git starts a helper binary that is not on the PATH, and the symlinks to git do not become copies of it.
 - The script stops, and names the file, if patchelf cannot patch it.
