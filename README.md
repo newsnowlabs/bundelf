@@ -67,7 +67,7 @@ BundELF is controlled through the following environment variables:
 - `BUNDELF_EXTRA_LIBS` - [optional] list extra library paths to be scanned and copied (e.g. `/usr/lib/xtables /usr/libexec/coreutils /usr/lib/qemu/*.so`). If a path does not exist, or is a broken symlink, BundELF skips it with a warning. If a pattern matches a symlink to a directory, BundELF also skips the symlink with a warning. To include that directory, list its path.
 - `BUNDELF_MERGE_BINDIRS` - [optional] set to non-empty, makes specified binaries be copied to `$BUNDELF_CODE_PATH/bin`. For the limitations, see [Merged binary directories](#merged-binary-directories).
 - `BUNDELF_LIBPATH_TYPE` - [optional] set to `absolute` or `relative` (the default) to determine how ELF RPATHs are calculated
-- `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` - [optional] list of extra system library paths to be added to the RPATH
+- `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` - [optional] list of extra system library paths to be added to the RPATH, before the other paths. See [Applications with their own libraries](#applications-with-their-own-libraries).
 
 N.B. `BUNDELF_BINARIES`, `BUNDELF_DYNAMIC_PATHS`, `BUNDELF_EXTRA_LIBS` and `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` are lists, separated by spaces or newlines. An item can be a pattern, such as `/usr/lib/qemu/*.so`. Use a full path in a pattern. BundELF does not search the `PATH` for a pattern such as `bash*`.
 
@@ -78,6 +78,19 @@ N.B. A `BUNDELF_EXEC_PATH` of `/` is for a bundle that is used as a root directo
 N.B. Do not use a colon or a non-ASCII character in the name of a binary or library in `BUNDELF_DYNAMIC_PATHS`, because BundELF can then stop with an error. Spaces are permitted.
 
 N.B. At least one of `BUNDELF_BINARIES` or `BUNDELF_DYNAMIC_PATHS` must be provided. If the bundle would be empty, BundELF stops with an error. If the bundle contains files, but no binaries or libraries to patch, BundELF prints a warning.
+
+### Applications with their own libraries
+
+Some applications keep their own libraries in a directory beside their binaries, e.g. `/opt/myapp/lib` for `/opt/myapp/bin/myapp`. To bundle such an application, list its directory and its library directory:
+
+```
+export BUNDELF_DYNAMIC_PATHS="/opt/myapp" BUNDELF_EXTRA_SYSTEM_LIB_PATHS="/opt/myapp/lib" BUNDELF_CODE_PATH="/opt/bundelf/myapp"
+make-bundelf-bundle.sh --bundle
+```
+
+Give the real path of each directory, and not a path through a symlink. If the application is in `/usr` or `/lib`, `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` is usually not necessary.
+
+Each binary in the bundle searches the directories in `BUNDELF_EXTRA_SYSTEM_LIB_PATHS` first. If two binaries need different libraries with the same name, make a bundle for each binary.
 
 ### Merged binary directories
 

@@ -729,12 +729,17 @@ generate_system_lib_paths() {
 generate_unique_rpath() {
   local prefix="$1"; shift
 
-  local abs_syspaths
+  local abs_syspaths s
+  local -A seen
   while IFS= read -r s
   do
+    # Keep the order of the paths, because it decides which of two libraries with the same name a program loads
+    [ -z "${seen["$prefix$s"]}" ] || continue
+    seen["$prefix$s"]=1
+
     # Append each system path, prefixed with $prefix, and suffixed with a colon
     abs_syspaths="$abs_syspaths$(echo "$prefix${s}:")"
-  done < <(sort -u "$@")
+  done < <(cat "$@")
 
   # Remove trailing colon
   echo "$abs_syspaths" | sed 's/:$//'
@@ -1034,8 +1039,10 @@ all() {
   remove_foreign_files
 
   # Generate non-unique list of system library paths:
-  generate_system_lib_paths "$TMP/libs-copied-final" >>"$TMP/system-lib-paths"
+  # The paths that the user lists come first, so that an application can use its own library if the bundle also has one of the
+  # system with the same name.
   generate_extra_system_lib_paths "${_extra_syslibpaths[@]}" >>"$TMP/system-lib-paths"
+  generate_system_lib_paths "$TMP/libs-copied-final" >>"$TMP/system-lib-paths"
 
   # Patch RPATH on all binaries in 'bins-copied' and libs in 'libs-copied-final'
   patch_binaries_and_libs_rpath "$TMP/bins-copied" "$TMP/libs-copied-final"

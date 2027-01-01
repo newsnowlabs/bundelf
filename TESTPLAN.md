@@ -36,7 +36,8 @@ tests/
 │   ├── 14-unusual-filenames.sh        # Paths with spaces, percent signs or punctuation
 │   ├── 15-parallel-scan.sh            # Several ldd processes at the same time
 │   ├── 16-missing-inputs.sh           # Inputs that do not exist
-│   └── 17-node-modules.sh             # Node, with native modules
+│   ├── 17-node-modules.sh             # Node, with native modules
+│   └── 18-private-libraries.sh        # An application with its own libraries
 └── run-tests.sh                       # Main test runner
 ```
 
@@ -87,6 +88,7 @@ tests/
 - The script identifies programs by their contents, even if their paths contain "dynamically linked" or end in `.o`.
 - Paths that contain `.`, `..` or a symlink to a directory get correct RPATHs.
 - A static program in `BUNDELF_BINARIES` is copied unchanged.
+- A program uses the library in a directory in `BUNDELF_EXTRA_SYSTEM_LIB_PATHS`, if the bundle also has a library of the system with the same name.
 - The script finds all libraries when the outputs of several ldd processes overlap in time.
 - The script stops if a binary does not exist, and warns if another input does not exist.
 - The script skips a broken symlink in `BUNDELF_EXTRA_LIBS`, and warns.
