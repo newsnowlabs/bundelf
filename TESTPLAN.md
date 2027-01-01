@@ -45,6 +45,7 @@ tests/
 `make-bundelf-bundle.sh --verify` checks a bundle, and `--bundle` runs the same checks after it makes one:
 
 - The dynamic linker is in the bundle, and is an ELF file.
+- The lists of files that the script patched include each program and library in the bundle, except a static program, a library that needs no other library, or a file for another processor architecture.
 - The interpreter of each binary is the bundled dynamic linker.
 - Each directory in the RPATH of each file is correct for `BUNDELF_LIBPATH_TYPE`.
 - No symlink in the bundle is broken, or leads to a program or library outside the bundle.
@@ -61,6 +62,7 @@ tests/
 - Globs and multi-line values in the input variables are expanded.
 - `--verify` reports a missing or damaged dynamic linker, a missing symbol version, an unsupported relocation on musl, a missing library that a program needs, and a library outside the bundle.
 - `--verify` gives only a warning if a library that no program needs cannot be loaded.
+- `--verify` reports a program or library that is not in the lists of files that the script patched.
 - `--verify` reports an RPATH if any of its directories is outside the bundle.
 - If the build system has several dynamic linkers, the script uses the one that bash uses.
 - A library for another processor architecture is copied unchanged, with a message.

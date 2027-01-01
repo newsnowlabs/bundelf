@@ -170,6 +170,32 @@ prepare_code_path() {
   (set -C; : >"$BUNDELF_CODE_PATH/.binelfs") || exit 1
 }
 
+_verify_lists() {
+  # Find the programs and libraries in the bundle that .libelfs omits, because the other checks would not cover them
+  # Returns 0 if all OK, 1 if any problems found
+  local status=0 architecture file
+  local -A listed
+  echo "Verifying the list of programs and libraries..." >&2
+
+  is_in_bundle "$BUNDELF_CODE_PATH$LD_PATH"
+  listed["$REPLY"]=1
+  architecture=$(elf_architecture "$REPLY")
+  while IFS= read -r file; do is_in_bundle "$file"; listed["$REPLY"]=1; done <"$BUNDELF_CODE_PATH/.libelfs"
+
+  while IFS= read -r -d '' file
+  do
+    [ -z "${listed["$file"]}" ] && is_program_or_library "$file" && [ "$(elf_architecture "$file")" = "$architecture" ] || continue
+
+    # A static program has no interpreter and needs no library. Omit also a library that needs no other library, because its
+    # RPATH has no effect.
+    if [ -n "$(patchelf --print-interpreter "$file" 2>/dev/null; patchelf --print-needed "$file" 2>/dev/null)" ]; then
+      echo "- list: $file ... BAD (not in .libelfs, so it is not verified)" >&2
+      status=1
+    fi
+  done < <(find "$BUNDELF_CODE_REALPATH/" -type f -size +0 -print0)
+  return $status
+}
+
 _verify_interpreter_paths() {
   # Verify interpreter path is correctly set in all ELF binaries
   # Returns 0 if all OK, 1 if any problems found
@@ -454,6 +480,7 @@ verify() {
   fi
 
   # Fast verifications
+  _verify_lists || final_status=1
   _verify_interpreter_paths || final_status=1
   _verify_symlinks || final_status=1
   _verify_rpath_settings || final_status=1

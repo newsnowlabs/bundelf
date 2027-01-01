@@ -61,6 +61,17 @@ case "${TEST_PHASE:-build}" in
         done
         mv /tmp/loader "$loader"
 
+        # Lists that omit a file, or all files
+        for list in .binelfs .libelfs; do cp "$BUNDELF_CODE_PATH/$list" "/tmp/$list"; done
+        for keep in 0 1; do
+            for list in .binelfs .libelfs; do head -n "$keep" "/tmp/$list" >"$BUNDELF_CODE_PATH/$list"; done
+            output=$(verify_bundle) && status=0 || status=$?
+            echo "$output"
+            assert "file that the lists omit is reported (they have $keep lines)" "[ $status -ne 0 ] && grep 'list: .*/plugin.so ... BAD' <<< ${output@Q} >/dev/null"
+        done
+        for list in .binelfs .libelfs; do cp "/tmp/$list" "$BUNDELF_CODE_PATH/$list"; done
+        assert "bundle with the restored lists passes" "verify_bundle"
+
         bin=$(head -n 1 "$BUNDELF_CODE_PATH/.binelfs")
 
         # Add a wrong directory to the RPATH. The second and third paths have the correct start, and the third leads to a
