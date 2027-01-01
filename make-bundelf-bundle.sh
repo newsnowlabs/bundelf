@@ -653,13 +653,13 @@ replace_link() {
       copy_to_bundle -pL "$file" "${file#"$BUNDELF_CODE_PATH"}"
     fi
   elif [ "$(stat -c %h "$file")" -gt 1 ]; then
-    # Find a hard link to this file in another directory
+    # Find a hard link to this file in another directory. BusyBox's find has no '-samefile'.
     while IFS= read -r -d '' linked_file; do
       if [ "$(dirname "$linked_file")" != "$file_dir" ]; then
         copy_to_bundle -p "$file" "${file#"$BUNDELF_CODE_PATH"}"
         break
       fi
-    done < <(find "$BUNDELF_CODE_REALPATH/" -samefile "$file" -print0)
+    done < <(find "$BUNDELF_CODE_REALPATH/" -inum "$(stat -c %i "$file")" -print0)
   fi
 }
 

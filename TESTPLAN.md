@@ -78,6 +78,7 @@ tests/
 - A symlink to a library in the same directory of the bundle stays a symlink.
 - If a symlink leads to a listed program with the same name as the correct program, the script replaces the symlink with a copy of the correct program.
 - If a symlink leads to a program or library that is not listed, the script includes it. Other symlinks to the program lead to the same copy. If a symlink leads to anything else outside the bundle, the script gives a warning.
+- Hard links to a program in directories of different depths both run, also if the build system has only the `find` of BusyBox.
 - An absolute symlink to a file or directory of the same application leads to the copy in the bundle.
 - `--verify` reports a symlink to a directory outside the bundle that contains a program or library.
 - Programs and libraries whose paths contain spaces or percent signs are patched, in a bundle whose path contains punctuation.
@@ -95,7 +96,6 @@ tests/
 ## What the tests do not cover
 
 - A library that is missing from a bundle, if Alpine installs the same library with `bash`. The runner installs `bash` in the image for the verify phase, because the tests are bash scripts. The checks of `make-bundelf-bundle.sh` find a missing library, because they accept only a library in the bundle.
-- Hard links: in relative mode, a hard link to a file in another directory is replaced with a copy.
 - File access at run time: no library is opened from outside the bundle, e.g. as shown by strace.
 - Paths that contain colons, quotes or non-ASCII characters.
 - Unexpected warnings in the build log, and temporary files that are left behind.

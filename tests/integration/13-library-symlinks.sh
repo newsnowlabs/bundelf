@@ -140,6 +140,17 @@ case "${TEST_PHASE:-build}" in
             assert "symlink to a directory of libraries is reported" "grep \"symlink: .*/holder/lib ... BAD .*/outside/lib/lib.so'\" /tmp/make-bundle.log >/dev/null"
         ) || exit 1
 
+        # Hard links to a program in directories of different depths. Run the script with the find of BusyBox, if the system
+        # has it. make_bundle() itself needs the find of GNU.
+        mkdir -p /usr/src/links/a/b /tmp/busybox
+        cp "$(command -v file)" /usr/src/links/a/b/linked
+        ln /usr/src/links/a/b/linked /usr/src/links/linked
+        [ ! -e /bin/busybox ] || ln -s /bin/busybox /tmp/busybox/find
+        (
+            export BUNDELF_CODE_PATH="$BUNDELF_CODE_PATH-links" BUNDELF_BINARIES="" BUNDELF_EXTRA_LIBS="" BUNDELF_DYNAMIC_PATHS=/usr/src/links
+            PATH="/tmp/busybox:$PATH" bash "$BUNDELF_PATH/make-bundelf-bundle.sh" --bundle
+        ) || exit 1
+
         # Make the bundled library a symlink out of the bundle
         cp -p "$BUNDELF_CODE_PATH$lib" /tmp/bundled-lib
         ln -sf "$lib" "$BUNDELF_CODE_PATH$lib"
@@ -164,6 +175,11 @@ case "${TEST_PHASE:-build}" in
 
         run_bundled "$BUNDELF_CODE_PATH/usr/src/app/prog" --version
         assert "program with a symlink to a library beside it runs" "grep -q '^prog-' <<< ${OUTPUT@Q}"
+
+        for name in linked a/b/linked; do
+            run_bundled "$BUNDELF_CODE_PATH-links/usr/src/links/$name" --version
+            assert "hard link '$name' runs" "grep '^linked-' <<< ${OUTPUT@Q} >/dev/null"
+        done
 
         app="$BUNDELF_CODE_PATH/usr/src/app"
         run_bundled "$app/bin/prog-link" --version
