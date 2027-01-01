@@ -46,7 +46,7 @@ tests/
 
 - The dynamic linker is in the bundle, and is an ELF file.
 - The interpreter of each binary is the bundled dynamic linker.
-- The RPATH of each file is correct for `BUNDELF_LIBPATH_TYPE`.
+- Each directory in the RPATH of each file is correct for `BUNDELF_LIBPATH_TYPE`.
 - No symlink in the bundle is broken, or leads to a program or library outside the bundle.
 - Each library dependency resolves to a file in the bundle.
 
@@ -61,6 +61,7 @@ tests/
 - Globs and multi-line values in the input variables are expanded.
 - `--verify` reports a missing or damaged dynamic linker, a missing symbol version, an unsupported relocation on musl, a missing library that a program needs, and a library outside the bundle.
 - `--verify` gives only a warning if a library that no program needs cannot be loaded.
+- `--verify` reports an RPATH if any of its directories is outside the bundle.
 - If the build system has several dynamic linkers, the script uses the one that bash uses.
 - A library for another processor architecture is copied unchanged, with a message.
 - git starts a helper binary that is not on the PATH, and the symlinks to git do not become copies of it.

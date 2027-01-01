@@ -191,34 +191,39 @@ _verify_interpreter_paths() {
 }
 
 _verify_rpath_settings() {
-  # Verify RPATH settings match expected patterns for relative/absolute mode
+  # Verify that each directory of each RPATH is in the bundle, and starts as expected for relative/absolute mode
   # Returns 0 if all OK, 1 if any problems found
 
   local status=0
+  local prefix='$ORIGIN' result
+  [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] && prefix="$BUNDELF_EXEC_PATH"
   echo "Verifying RPATH settings..." >&2
 
   while IFS= read -r file; do
     echo -n "- RPATH: $file ... " >&2
-    local rpath
+    local rpath dir path origin="$BUNDELF_CODE_PATH"
     rpath=$(patchelf --print-rpath "$file" 2>/dev/null)
+    [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] || origin=$(dirname "$(realpath "$file")")
 
-    if [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ]; then
-      # For absolute mode, all RPATHs should start with BUNDELF_EXEC_PATH (or be empty, should no dynamic libraries be referenced by any bundled binaries)
-      if [[ -n "$rpath" && "$rpath" != "$BUNDELF_EXEC_PATH"/* ]]; then
-        echo "BAD (expected absolute path)" >&2
-        status=1
-      else
-        echo "GOOD" >&2
+    # The RPATH can be empty, should no dynamic libraries be referenced by any bundled binaries
+    result="GOOD"
+    rpath="$rpath${rpath:+:}"
+    while [ -n "$rpath" ]
+    do
+      dir="${rpath%%:*}"
+      rpath="${rpath#*:}"
+      if [[ "$dir/" = "$prefix"/* ]]; then
+        # The path can still lead out of the bundle, through '..' or a symlink. If the directory does not exist, check the
+        # last directory of the path that exists.
+        path="$origin${dir#"$prefix"}"
+        while ! [ -e "$path" ]; do path=$(dirname "$path"); done
+        is_in_bundle "$path" && continue
       fi
-    else
-      # For relative mode, all RPATHs should use $ORIGIN (or be empty, should no dynamic libraries be referenced by any bundled binaries)
-      if [[ -n "$rpath" && "$rpath" != '$ORIGIN'* ]]; then
-        echo "BAD (expected \$ORIGIN)" >&2
-        status=1
-      else
-        echo "GOOD" >&2
-      fi
-    fi
+      result="BAD (expected only paths in the bundle, that start with $prefix, and not '$dir')"
+    done
+
+    echo "$result" >&2
+    [ "$result" = "GOOD" ] || status=1
   done < <(cat "$BUNDELF_CODE_PATH/.binelfs" "$BUNDELF_CODE_PATH/.libelfs")
   return $status
 }

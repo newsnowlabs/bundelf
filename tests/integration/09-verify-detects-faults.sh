@@ -63,6 +63,19 @@ case "${TEST_PHASE:-build}" in
 
         bin=$(head -n 1 "$BUNDELF_CODE_PATH/.binelfs")
 
+        # Add a wrong directory to the RPATH. The second and third paths have the correct start, and the third leads to a
+        # directory that does not exist. The last one is not an absolute path.
+        cp -p "$bin" /tmp/bin
+        [ "$BUNDELF_LIBPATH_TYPE" = "absolute" ] && prefix="$BUNDELF_CODE_PATH" || prefix='$ORIGIN'
+        for dir in /usr/lib "$prefix/../../../usr/lib" "$prefix/../../../no-such-directory/lib" lib; do
+            patchelf --force-rpath --set-rpath "$(patchelf --print-rpath /tmp/bin):$dir" "$bin"
+            output=$(verify_bundle) && status=0 || status=$?
+            echo "$output"
+            reported=$(grep 'RPATH: .* BAD' <<< "$output" | grep -cF "not '$dir'") || true
+            assert "wrong directory '$dir' of an RPATH is reported" "[ $status -ne 0 ] && [ $reported -ge 1 ]"
+            cp -p /tmp/bin "$bin"
+        done
+
         # Require symbol versions that the bundled glibc does not have. musl ignores symbol versions.
         if grep -q 'GLIBC_2\.' "$bin"; then
             cp -p "$bin" /tmp/bin
