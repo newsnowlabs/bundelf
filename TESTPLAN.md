@@ -69,6 +69,7 @@ tests/
 - Node loads native modules from the bundle: those of OpenVSCode in a bundle from Debian, and of an npm package in a bundle from Alpine.
 - A bundle runs from a `BUNDELF_EXEC_PATH` that differs from `BUNDELF_CODE_PATH`, where `BUNDELF_CODE_PATH` does not exist.
 - A bundle whose `BUNDELF_EXEC_PATH` is `/` runs as a root directory.
+- A bundle with relative library paths runs from another path than `BUNDELF_EXEC_PATH`, with its own dynamic linker, or with a symlink at `BUNDELF_EXEC_PATH`.
 - The script refuses a relative `BUNDELF_CODE_PATH` or `BUNDELF_EXEC_PATH`.
 - The script does not change files outside the bundle, and stops if a path would make it do so.
 - The script refuses a `BUNDELF_CODE_PATH` that is empty, is `/`, or leads to a directory that contains files.

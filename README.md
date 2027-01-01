@@ -31,6 +31,12 @@ BundELF can create bundles with either relative or absolute dynamic library path
 
 Relative library paths are the most flexible, so this is the default.
 
+You can move a bundle that has relative library paths away from `BUNDELF_EXEC_PATH`, under these conditions:
+
+- Start each binary with the dynamic linker in the bundle, e.g. `/moved/lib/ld /moved/usr/bin/git`.
+- Do not give the dynamic linker a symlink to a binary in another directory, because the binary can then use the libraries of the host. Give the real path of the binary.
+- A binary that starts other binaries from the bundle, such as git, can fail. To prevent this, make a symlink at `BUNDELF_EXEC_PATH` that leads to the bundle. It is then not necessary to use `lib/ld`.
+
 ## How does BundELF work?
 
 In short, BundELF works by modifying the interpreter RPATH records inside the ELF headers of your needed binaries and their dynamic library dependendies. This avoid the need to set the `LD_LIBRARY_PATH` to override the linker's search path as well as issues that can arise when using that approach.

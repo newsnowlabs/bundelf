@@ -4,7 +4,7 @@
 # -----------------------------
 # BUNDELF_EXEC_PATH differs from BUNDELF_CODE_PATH. BUNDELF_CODE_PATH does not exist where the bundle runs, so
 # the bundle cannot use the files in it by accident. A second bundle, whose BUNDELF_EXEC_PATH is /, runs as a root
-# directory.
+# directory. A bundle with relative library paths also runs at a path that is not its BUNDELF_EXEC_PATH.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -67,6 +67,23 @@ case "${TEST_PHASE:-build}" in
         assert "bundle runs as a root directory" "grep -q '^file-' <<< ${root_output@Q}"
 
         files=$(sed "s|^$BUNDELF_CODE_PATH/||" "$BUNDLE.files")
+
+        if [ "$BUNDELF_LIBPATH_TYPE" = "relative" ]; then
+            # The dynamic linker of the program is not at the path that the program names
+            mv "$BUNDELF_EXEC_PATH" /opt/moved
+            moved_output=$(/opt/moved/lib/ld "/opt/moved/$rel_path" --version 2>&1) || true
+            echo "$moved_output"
+            assert "moved bundle runs with its dynamic linker" "grep '^file-' <<< ${moved_output@Q} >/dev/null"
+            outside=$(/opt/moved/lib/ld --list "/opt/moved/$rel_path" | grep 'libmagic' | grep -v '=> /opt/moved/' || true)
+            assert "moved program uses the library in the bundle" "[ -z ${outside@Q} ]"
+
+            ln -s /opt/moved "$BUNDELF_EXEC_PATH"
+            moved_output=$("/opt/moved/$rel_path" --version 2>&1) || true
+            echo "$moved_output"
+            assert "moved bundle runs with a symlink at the exec path" "grep '^file-' <<< ${moved_output@Q} >/dev/null"
+            rm "$BUNDELF_EXEC_PATH"
+            mv /opt/moved "$BUNDELF_EXEC_PATH"
+        fi
 
         # From here, inspect the bundle where it runs
         BUNDELF_CODE_PATH="$BUNDELF_EXEC_PATH"
